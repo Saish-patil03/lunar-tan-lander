@@ -6,7 +6,7 @@
 [![Vitest](https://img.shields.io/badge/Tests-17%2F17%20Passing-brightgreen)](https://vitest.dev/)
 [![Vercel](https://img.shields.io/badge/Deploy-Vercel-000000)](https://vercel.com)
 
-> **Live Demo:** _Deployment link pending (`https://lunar-tan-lander.vercel.app` — update after Vercel production deployment)_
+> **Live Demo:** [https://lunar-tan-lander.vercel.app](https://lunar-tan-lander.vercel.app)
 
 **Lunar-TRN** is a browser-based, aerospace-grade closed-loop lunar powered descent simulator combining a **6-DOF RK4 flight dynamics engine**, **procedural South Pole terrain & synthetic nadir optical/LiDAR sensors**, a **non-blocking Web Worker Terrain Relative Navigation (TRN) / Hazard Detection & Avoidance (HDA) vision pipeline**, and a **4-phase autonomous GNC controller** inside a low-thermal Mission Control interface.
 
