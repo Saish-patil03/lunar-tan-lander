@@ -98,8 +98,9 @@ Headless physics, terrain, CV pipeline, and off-nominal fault tolerance are veri
 | Off-Nominal Fault Tolerance | Verified in closed-loop tests & live UI | Surprise boulder re-divert, `20%` thrust loss, `4.5×` sensor noise |
 
 ### Feature Highlights
-- **4 Camera Presets:** Chase Cam, Orbital Overview, Landing Pad Cam, Lander Onboard Cam
-- **Terrain & DEM Support:** Deterministic South Pole hazard terrain (`800m × 800m`, crater slopes `> 40°` and boulder trap at `(0, 0)`) plus custom grayscale PNG DEM import (e.g., NASA LRO LOLA tiles)
+- **5 Camera Presets:** Chase Cam, Orbital Overview, Full Moon (3D spherical globe + Earthrise + 360° starfield), Landing Pad Cam, Lander Onboard Cam
+- **Solar Illumination Modes:** Toggle between 12° low-angle South Pole shadow contrast and bright **Full Moon Sun** global lighting
+- **Terrain & DEM Support:** Deterministic South Pole hazard terrain (`800m × 800m` physics landing zone extending seamlessly across a cratered horizon onto a 3D spherical Moon globe) plus custom grayscale PNG DEM import (e.g., NASA LRO LOLA tiles)
 - **Autonomy Toggle:** Compare closed-loop `TRN Enabled` safe divert vs. `Autonomy OFF (Blind Landing)` impact into `(0, 0)` boulders
 - **Fault Injection Panel:** Mid-flight `Spawn Surprise Boulder at Target`, `20% Engine Thrust Loss`, and `High Sensor Noise (4.5× σ)` stress tests
 

@@ -29,7 +29,8 @@ import type {
   MonteCarloWorkerResponse,
 } from '../workers/monteCarloWorker';
 
-export type CameraViewMode = 'chase' | 'overview' | 'pad' | 'onboard';
+export type CameraViewMode = 'chase' | 'overview' | 'globe' | 'pad' | 'onboard';
+export type LightingMode = 'south_pole' | 'full_moon';
 
 export interface TelemetrySample {
   time: number;
@@ -295,6 +296,7 @@ export interface SimStore {
   autonomyEnabled: boolean;
   simSpeed: 1 | 2;
   cameraMode: CameraViewMode;
+  lightingMode: LightingMode;
   terrainVersion: number;
   demError: string | null;
   faults: FaultInjectionState;
@@ -310,6 +312,7 @@ export interface SimStore {
   toggleAutonomy: () => void;
   setAutonomyEnabled: (enabled: boolean) => void;
   setCameraMode: (mode: CameraViewMode) => void;
+  toggleLightingMode: () => void;
   resetSimulation: () => void;
   randomizeTerrainSeed: () => void;
   resetProceduralTerrain: () => void;
@@ -330,6 +333,7 @@ export const useSimStore = create<SimStore>((set, get) => ({
   autonomyEnabled: true,
   simSpeed: 1,
   cameraMode: 'chase',
+  lightingMode: 'south_pole',
   terrainVersion: 0,
   demError: null,
   faults: { ...simTransientRef.current.faults },
@@ -396,6 +400,15 @@ export const useSimStore = create<SimStore>((set, get) => ({
   setCameraMode: (cameraMode) => {
     set({ cameraMode });
     simTransientRef.current.invalidateScene?.();
+  },
+
+  toggleLightingMode: () => {
+    set((state) => ({
+      lightingMode: state.lightingMode === 'south_pole' ? 'full_moon' : 'south_pole',
+    }));
+    const buf = simTransientRef.current;
+    buf.forceSensorRefresh = true;
+    buf.invalidateScene?.();
   },
 
   resetSimulation: () => {

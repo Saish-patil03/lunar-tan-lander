@@ -16,6 +16,7 @@ import {
   Radio,
   RotateCcw,
   Shuffle,
+  Sun,
   Upload,
   Waves,
   Zap,
@@ -52,6 +53,7 @@ const PHASE_BADGE_STYLES: Record<GncPhase, string> = {
 const CAMERA_MODES: { id: CameraViewMode; label: string }[] = [
   { id: 'chase', label: 'Chase Cam' },
   { id: 'overview', label: 'Orbital Overview' },
+  { id: 'globe', label: 'Full Moon' },
   { id: 'pad', label: 'Landing Pad Cam' },
   { id: 'onboard', label: 'Lander Onboard Cam' },
 ];
@@ -62,6 +64,7 @@ export function App() {
   const simSpeed = useSimStore((s) => s.simSpeed);
   const autonomyEnabled = useSimStore((s) => s.autonomyEnabled);
   const cameraMode = useSimStore((s) => s.cameraMode);
+  const lightingMode = useSimStore((s) => s.lightingMode);
   const demError = useSimStore((s) => s.demError);
   const faults = useSimStore((s) => s.faults);
   const telemetry = useSimStore((s) => s.telemetry);
@@ -75,6 +78,7 @@ export function App() {
   const toggleSimSpeed = useSimStore((s) => s.toggleSimSpeed);
   const toggleAutonomy = useSimStore((s) => s.toggleAutonomy);
   const setCameraMode = useSimStore((s) => s.setCameraMode);
+  const toggleLightingMode = useSimStore((s) => s.toggleLightingMode);
   const resetSimulation = useSimStore((s) => s.resetSimulation);
   const randomizeTerrainSeed = useSimStore((s) => s.randomizeTerrainSeed);
   const resetProceduralTerrain = useSimStore((s) => s.resetProceduralTerrain);
@@ -308,6 +312,20 @@ export function App() {
               >
                 <Zap className="w-3.5 h-3.5" />
                 {ecoMode ? 'Eco 30 FPS' : 'Perf 60 FPS'}
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleLightingMode}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                  lightingMode === 'full_moon'
+                    ? 'border-amber-400/60 bg-amber-400/20 text-amber-200'
+                    : 'border-slate-700 bg-slate-800/90 text-slate-300 hover:bg-slate-700'
+                }`}
+                title="Switch between 12 deg South Pole shadows and Full Moon sunlight"
+              >
+                <Sun className="w-3.5 h-3.5 text-amber-300" />
+                {lightingMode === 'full_moon' ? 'Full Moon Sun' : 'South Pole 12°'}
               </button>
 
               <input
