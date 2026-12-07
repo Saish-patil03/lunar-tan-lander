@@ -152,6 +152,25 @@ export interface GncStepResult {
 }
 
 /**
+ * Estimates nominal remaining powered-descent duration (seconds) using phase-realistic sink rates
+ * so transient horizontal-braking upward lofts (vy ~ 0) never inflate gravity-loss ΔV reserve.
+ */
+function estimateRemainingDescentSeconds(
+  altitudeM: number,
+  verticalVelMs: number,
+  terminalDescentAlt: number,
+  terminalDescentSpeed: number,
+): number {
+  const alt = Math.max(0, altitudeM);
+  const termSpeed = Math.max(0.8, Math.abs(terminalDescentSpeed));
+  if (alt <= terminalDescentAlt) {
+    return alt / termSpeed;
+  }
+  const cruiseRate = Math.max(5.5, Math.abs(verticalVelMs));
+  return (alt - terminalDescentAlt) / cruiseRate + terminalDescentAlt / termSpeed;
+}
+
+/**
  * Computes the physical elliptical divert reachability envelope from remaining propellant,
  * vertical descent ΔV reserve, altitude, and horizontal momentum.
  */
@@ -164,8 +183,9 @@ export function computeReachabilityEnvelope(
   params: LanderParams = DEFAULT_LANDER_PARAMS,
 ): ReachabilityEnvelope {
   const altAgl = Math.max(5, altitude);
-  const estTimeRemaining = altAgl / Math.max(2.0, Math.abs(landerVel.y) + 1.5) + 10;
-  const verticalDvReserve = params.lunarGravity * estTimeRemaining + Math.abs(landerVel.y) + 10;
+  const estTimeRemaining = estimateRemainingDescentSeconds(altAgl, landerVel.y, 30, -1.2);
+  const verticalDvReserve =
+    params.lunarGravity * estTimeRemaining + Math.max(0, -landerVel.y) + 10;
   const availDivertDv = Math.max(0, deltaVRemaining - verticalDvReserve);
   const baseReachM = Math.max(12, Math.min(140, availDivertDv * 1.8));
   const altReachM =
@@ -178,7 +198,7 @@ export function computeReachabilityEnvelope(
   const semiMajorM = maxReachM * (1 + velStretch * 0.55);
   const semiMinorM = maxReachM * (1 - velStretch * 0.25);
 
-  const leadTime = clamp(estTimeRemaining * 0.2, 0, 6);
+  const leadTime = clamp(estTimeRemaining * 0.14, 0, 6);
   const projectedX = landerPos.x + landerVel.x * leadTime;
   const projectedZ = landerPos.z + landerVel.z * leadTime;
   const targetWeight = clamp(1 - horizSpeed / 22, 0.45, 1.0);
@@ -841,11 +861,12 @@ export function stepGnc(
   const horizSpeed = Math.hypot(lander.velocity.x, lander.velocity.z);
 
   // Estimate delta-V budget required for remaining descent
-  const estDescentTime =
-    alt > config.terminalDescentAlt
-      ? (alt - config.terminalDescentAlt) / Math.max(2.0, Math.abs(lander.velocity.y)) +
-        config.terminalDescentAlt / Math.abs(config.terminalDescentSpeed)
-      : alt / Math.abs(config.terminalDescentSpeed);
+  const estDescentTime = estimateRemainingDescentSeconds(
+    alt,
+    lander.velocity.y,
+    config.terminalDescentAlt,
+    config.terminalDescentSpeed,
+  );
   const verticalLandingReserve =
     params.lunarGravity * estDescentTime +
     Math.max(0, -lander.velocity.y - Math.abs(config.terminalDescentSpeed)) +
@@ -942,9 +963,13 @@ export function stepGnc(
     };
   }
 
-  // Fuel-critical Abort-to-Orbit protection while high enough to escape
+  // Fuel-critical Abort-to-Orbit protection only when genuinely depleted below safe stopping ΔV
+  const minStoppingDv =
+    horizSpeed * 0.9 +
+    Math.max(0, -lander.velocity.y) +
+    params.lunarGravity * (Math.max(0, alt) / 7.0 + 10);
   const fuelCritical =
-    alt > 22 && lander.fuel > 6 && dvRemaining < verticalLandingReserve - 10;
+    alt > 24 && lander.fuel > 5 && lander.fuel < 75 && dvRemaining < minStoppingDv;
   if (fuelCritical) {
     const reason = 'FUEL CRITICAL — AUTO ATO ESCAPE BURN';
     if (prevGnc.autoAtoEnabled) {

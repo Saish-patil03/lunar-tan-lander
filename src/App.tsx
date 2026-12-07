@@ -270,128 +270,129 @@ export function App() {
         <section className="relative flex-1 lg:w-[68%] lg:flex-none min-h-[380px] border-b lg:border-b-0 lg:border-r border-slate-800">
           <LunarScene />
 
-          {/* Top-Left Camera Switcher + Full Moon Phase Control */}
-          <div className="absolute top-3 left-3 flex flex-col items-start gap-2">
-            <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-800/90 bg-slate-950/80 p-1 backdrop-blur">
-              <Camera className="w-3.5 h-3.5 text-cyan-400 mx-1.5" />
-              {CAMERA_MODES.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setCameraMode(m.id)}
-                  className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
-                    cameraMode === m.id
-                      ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40'
-                      : 'text-slate-300 hover:bg-slate-800/80'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-
-            {cameraMode === 'globe' ? (
-              <div className="flex items-center gap-2 rounded-lg border border-slate-800/90 bg-slate-950/85 px-2.5 py-1.5 text-[11px] backdrop-blur">
-                <button
-                  type="button"
-                  onClick={togglePhaseOrbiting}
-                  className={`rounded px-2 py-0.5 font-mono font-semibold transition ${
-                    phaseOrbiting
-                      ? 'bg-amber-400/20 text-amber-200 border border-amber-400/40'
-                      : 'bg-slate-800 text-slate-300 border border-slate-700'
-                  }`}
-                >
-                  {phaseOrbiting ? 'Sun Orbit ON' : 'Hold Phase'}
-                </button>
-                <label className="flex items-center gap-1.5 text-slate-300 font-mono">
-                  <span className="text-[10px] text-slate-400">PHASE</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={360}
-                    step={1}
-                    value={Math.round(lunarPhaseDeg)}
-                    onChange={(e) => setLunarPhaseDeg(Number(e.target.value))}
-                    className="w-24 accent-amber-400 cursor-pointer"
-                  />
-                  <span className="w-8 text-right text-amber-200">
-                    {Math.round(lunarPhaseDeg)}°
-                  </span>
-                </label>
+          {/* Top Viewport Overlay Row: Unified non-overlapping Left Camera Switcher & Right Control Pill Group */}
+          <div className="pointer-events-none absolute top-3 left-3 right-3 flex flex-wrap items-start justify-between gap-2">
+            <div className="pointer-events-auto flex flex-col items-start gap-1.5">
+              <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-slate-800/90 bg-slate-950/80 p-1 backdrop-blur">
+                <Camera className="w-3.5 h-3.5 text-cyan-400 mx-1" />
+                {CAMERA_MODES.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setCameraMode(m.id)}
+                    className={`rounded-md px-2 py-1 text-[11px] font-medium transition ${
+                      cameraMode === m.id
+                        ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40'
+                        : 'text-slate-300 hover:bg-slate-800/80'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
               </div>
-            ) : null}
-          </div>
 
-          {/* Top-Right Autonomy, Flight Control & ATO Escape Controls */}
-          <div className="absolute top-3 right-3 flex flex-col items-end gap-2">
-            <div className="flex flex-wrap items-center justify-end gap-1.5">
-              <button
-                type="button"
-                onClick={toggleAutonomy}
-                disabled={telemetry.controlMode !== 'auto' || telemetry.landed}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium backdrop-blur transition disabled:opacity-50 ${
-                  autonomyEnabled
-                    ? 'border-cyan-500/45 bg-slate-950/80 text-cyan-200 hover:bg-cyan-500/15'
-                    : 'border-rose-500/60 bg-rose-950/80 text-rose-200 hover:bg-rose-900/80'
-                }`}
-                title="Toggle autonomous Vision-TRN hazard avoidance vs Blind Landing"
-              >
-                {autonomyEnabled ? (
-                  <Eye className="w-3.5 h-3.5 text-cyan-300" />
-                ) : (
-                  <EyeOff className="w-3.5 h-3.5 text-rose-300" />
-                )}
-                {autonomyEnabled ? 'Autonomy ON (TRN)' : 'Autonomy OFF (Blind)'}
-              </button>
-
-              <button
-                type="button"
-                onClick={toggleControlMode}
-                disabled={telemetry.landed || telemetry.phase === 'ABORT' || telemetry.controlMode === 'ato'}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium backdrop-blur transition disabled:opacity-45 ${
-                  telemetry.controlMode === 'manual'
-                    ? 'border-sky-400/70 bg-sky-500/20 text-sky-100'
-                    : 'border-slate-700 bg-slate-950/80 text-slate-200 hover:bg-slate-800/80'
-                }`}
-                title="Switch between closed-loop AUTO guidance and Manual Pilot attitude/throttle override"
-              >
-                <Gamepad2 className="w-3.5 h-3.5 text-sky-300" />
-                {telemetry.controlMode === 'manual' ? 'MANUAL ON' : 'Manual Override'}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => triggerAtoEscape('MANUAL FLIGHT DIRECTOR ATO')}
-                disabled={telemetry.landed || telemetry.phase === 'ABORT' || telemetry.controlMode === 'ato' || telemetry.fuel <= 1}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold backdrop-blur transition disabled:opacity-45 ${
-                  telemetry.controlMode === 'ato'
-                    ? 'border-rose-400 bg-rose-500/30 text-rose-100'
-                    : telemetry.atoRecommendedReason
-                      ? 'animate-pulse border-rose-400 bg-rose-600/30 text-rose-100 hover:bg-rose-600/45'
-                      : 'border-rose-500/55 bg-rose-950/80 text-rose-200 hover:bg-rose-800/70'
-                }`}
-                title="Trigger automated Abort-to-Orbit (ATO) full-thrust escape ascent burn"
-              >
-                <Rocket className="w-3.5 h-3.5 text-rose-300" />
-                {telemetry.controlMode === 'ato' ? 'ATO BURNING' : 'Abort-to-Orbit (ATO)'}
-              </button>
+              {cameraMode === 'globe' ? (
+                <div className="flex items-center gap-2 rounded-lg border border-slate-800/90 bg-slate-950/85 px-2.5 py-1.5 text-[11px] backdrop-blur">
+                  <button
+                    type="button"
+                    onClick={togglePhaseOrbiting}
+                    className={`rounded px-2 py-0.5 font-mono font-semibold transition ${
+                      phaseOrbiting
+                        ? 'bg-amber-400/20 text-amber-200 border border-amber-400/40'
+                        : 'bg-slate-800 text-slate-300 border border-slate-700'
+                    }`}
+                  >
+                    {phaseOrbiting ? 'Sun Orbit ON' : 'Hold Phase'}
+                  </button>
+                  <label className="flex items-center gap-1.5 text-slate-300 font-mono">
+                    <span className="text-[10px] text-slate-400">PHASE</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={360}
+                      step={1}
+                      value={Math.round(lunarPhaseDeg)}
+                      onChange={(e) => setLunarPhaseDeg(Number(e.target.value))}
+                      className="w-24 accent-amber-400 cursor-pointer"
+                    />
+                    <span className="w-8 text-right text-amber-200">
+                      {Math.round(lunarPhaseDeg)}°
+                    </span>
+                  </label>
+                </div>
+              ) : null}
             </div>
 
-            <div className="pointer-events-none rounded-lg border border-slate-800/90 bg-slate-950/75 px-2.5 py-1 text-[10px] font-mono backdrop-blur flex flex-wrap items-center gap-2">
-              <span className="flex items-center gap-1 text-rose-300">
-                <span className="inline-block h-2 w-2 rounded-sm bg-rose-500" />
-                Hazard ({telemetry.originalTargetX}, {telemetry.originalTargetZ})
-              </span>
-              <span className="text-slate-600">|</span>
-              <span className="flex items-center gap-1 text-emerald-300">
-                <span className="inline-block h-2 w-2 rounded-full bg-emerald-400" />
-                Safe ({telemetry.targetX.toFixed(1)}, {telemetry.targetZ.toFixed(1)})
-              </span>
-              <span className="text-slate-600">|</span>
-              <span className="flex items-center gap-1 text-cyan-300">
-                <span className="inline-block h-2 w-2 rounded-full border border-cyan-400" />
-                Reach {Math.round(telemetry.reachabilityRadiusM)}m
-              </span>
+            <div className="pointer-events-auto flex flex-col items-end gap-1.5">
+              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={toggleAutonomy}
+                  disabled={telemetry.controlMode !== 'auto' || telemetry.landed}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium backdrop-blur transition disabled:opacity-50 ${
+                    autonomyEnabled
+                      ? 'border-cyan-500/45 bg-slate-950/80 text-cyan-200 hover:bg-cyan-500/15'
+                      : 'border-rose-500/60 bg-rose-950/80 text-rose-200 hover:bg-rose-900/80'
+                  }`}
+                  title="Toggle autonomous Vision-TRN hazard avoidance vs Blind Landing"
+                >
+                  {autonomyEnabled ? (
+                    <Eye className="w-3.5 h-3.5 text-cyan-300" />
+                  ) : (
+                    <EyeOff className="w-3.5 h-3.5 text-rose-300" />
+                  )}
+                  {autonomyEnabled ? 'Autonomy ON (TRN)' : 'Autonomy OFF'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={toggleControlMode}
+                  disabled={telemetry.landed || telemetry.phase === 'ABORT' || telemetry.controlMode === 'ato'}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium backdrop-blur transition disabled:opacity-45 ${
+                    telemetry.controlMode === 'manual'
+                      ? 'border-sky-400/70 bg-sky-500/20 text-sky-100'
+                      : 'border-slate-700 bg-slate-950/80 text-slate-200 hover:bg-slate-800/80'
+                  }`}
+                  title="Switch between closed-loop AUTO guidance and Manual Pilot attitude/throttle override"
+                >
+                  <Gamepad2 className="w-3.5 h-3.5 text-sky-300" />
+                  {telemetry.controlMode === 'manual' ? 'MANUAL ON' : 'Manual Override'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => triggerAtoEscape('MANUAL FLIGHT DIRECTOR ATO')}
+                  disabled={telemetry.landed || telemetry.phase === 'ABORT' || telemetry.controlMode === 'ato' || telemetry.fuel <= 1}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold backdrop-blur transition disabled:opacity-45 ${
+                    telemetry.controlMode === 'ato'
+                      ? 'border-rose-400 bg-rose-500/30 text-rose-100'
+                      : telemetry.atoRecommendedReason
+                        ? 'animate-pulse border-rose-400 bg-rose-600/30 text-rose-100 hover:bg-rose-600/45'
+                        : 'border-rose-500/55 bg-rose-950/80 text-rose-200 hover:bg-rose-800/70'
+                  }`}
+                  title="Trigger automated Abort-to-Orbit (ATO) full-thrust escape ascent burn"
+                >
+                  <Rocket className="w-3.5 h-3.5 text-rose-300" />
+                  {telemetry.controlMode === 'ato' ? 'ATO BURNING' : 'Abort-to-Orbit (ATO)'}
+                </button>
+              </div>
+
+              <div className="pointer-events-none rounded-lg border border-slate-800/90 bg-slate-950/75 px-2.5 py-1 text-[10px] font-mono backdrop-blur flex flex-wrap items-center gap-2">
+                <span className="flex items-center gap-1 text-rose-300">
+                  <span className="inline-block h-2 w-2 rounded-sm bg-rose-500" />
+                  Hazard ({telemetry.originalTargetX}, {telemetry.originalTargetZ})
+                </span>
+                <span className="text-slate-600">|</span>
+                <span className="flex items-center gap-1 text-emerald-300">
+                  <span className="inline-block h-2 w-2 rounded-full bg-emerald-400" />
+                  Safe ({telemetry.targetX.toFixed(1)}, {telemetry.targetZ.toFixed(1)})
+                </span>
+                <span className="text-slate-600">|</span>
+                <span className="flex items-center gap-1 text-cyan-300">
+                  <span className="inline-block h-2 w-2 rounded-full border border-cyan-400" />
+                  Reach {Math.round(telemetry.reachabilityRadiusM)}m
+                </span>
+              </div>
             </div>
           </div>
 
@@ -587,7 +588,7 @@ export function App() {
         </section>
 
         {/* Right 32%: Sensor & Vision Panel + Live Telemetry Charts + Fault Injection */}
-        <aside className="flex-1 lg:w-[32%] lg:flex-none bg-slate-950 p-3 overflow-y-auto flex flex-col gap-3">
+        <aside className="flex-1 lg:w-[32%] lg:flex-none bg-slate-950 p-2.5 overflow-y-auto flex flex-col gap-2">
           {/* Top Right: 128x128 Raw Grayscale Nadir Cam + Live Hazard Costmap */}
           <NadirSensorPreview />
 
@@ -729,7 +730,7 @@ export function App() {
           <TelemetrySparklines telemetry={telemetry} />
 
           {/* Off-Nominal Fault Injection Panel */}
-          <div className="rounded-xl border border-slate-800 bg-slate-900/75 p-3 flex flex-col gap-2">
+          <div className="rounded-xl border border-slate-800 bg-slate-900/75 p-2.5 flex flex-col gap-1.5">
             <div className="flex items-center justify-between">
               <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-amber-300">
                 <AlertTriangle className="w-3.5 h-3.5" />
@@ -738,18 +739,18 @@ export function App() {
               <span className="text-[10px] font-mono text-slate-500">STRESS TEST</span>
             </div>
 
-            <div className="grid grid-cols-1 gap-1.5">
+            <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
                 onClick={spawnSurpriseBoulderAtTarget}
                 disabled={telemetry.landed}
-                className={`flex items-center justify-between rounded-lg border px-3 py-2 text-xs font-medium transition disabled:opacity-40 ${
+                className={`col-span-2 flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition disabled:opacity-40 ${
                   faults.surpriseBoulderSpawned
                     ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
                     : 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-800'
                 }`}
               >
-                <span className="inline-flex items-center gap-2">
+                <span className="inline-flex items-center gap-1.5">
                   <Mountain className="w-3.5 h-3.5 text-amber-400" />
                   Spawn Surprise Boulder at Target
                 </span>
@@ -761,72 +762,74 @@ export function App() {
               <button
                 type="button"
                 onClick={toggleThrustLoss20}
-                className={`flex items-center justify-between rounded-lg border px-3 py-2 text-xs font-medium transition ${
+                className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition ${
                   faults.thrustLoss20
                     ? 'border-rose-500/60 bg-rose-500/15 text-rose-200'
                     : 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-800'
                 }`}
               >
-                <span className="inline-flex items-center gap-2">
-                  <Flame className="w-3.5 h-3.5 text-rose-400" />
-                  20% Engine Thrust Loss
+                <span className="inline-flex items-center gap-1.5 truncate">
+                  <Flame className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                  <span className="truncate">20% Thrust Loss</span>
                 </span>
-                <span className="text-[10px] font-mono">
-                  {faults.thrustLoss20 ? 'ON (80% T)' : 'OFF'}
+                <span className="text-[10px] font-mono shrink-0 ml-1">
+                  {faults.thrustLoss20 ? '80%' : 'OFF'}
                 </span>
               </button>
 
               <button
                 type="button"
                 onClick={toggleHighSensorNoise}
-                className={`flex items-center justify-between rounded-lg border px-3 py-2 text-xs font-medium transition ${
+                className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition ${
                   faults.highSensorNoise
                     ? 'border-violet-500/60 bg-violet-500/15 text-violet-200'
                     : 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-800'
                 }`}
               >
-                <span className="inline-flex items-center gap-2">
-                  <Waves className="w-3.5 h-3.5 text-violet-400" />
-                  High Sensor Noise
+                <span className="inline-flex items-center gap-1.5 truncate">
+                  <Waves className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+                  <span className="truncate">High Sensor Noise</span>
                 </span>
-                <span className="text-[10px] font-mono">
-                  {faults.highSensorNoise ? 'ON (4.5× σ)' : 'OFF'}
+                <span className="text-[10px] font-mono shrink-0 ml-1">
+                  {faults.highSensorNoise ? '4.5×σ' : 'OFF'}
                 </span>
               </button>
 
               <button
                 type="button"
                 onClick={togglePlumeDustOcclusion}
-                className={`flex items-center justify-between rounded-lg border px-3 py-2 text-xs font-medium transition ${
+                className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition ${
                   faults.plumeDustOcclusion
                     ? 'border-amber-500/60 bg-amber-500/15 text-amber-200'
                     : 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-800'
                 }`}
+                title="Below-30 m regolith dust blowback (degrades optical contrast so GNC holds inertial target)"
               >
-                <span className="inline-flex items-center gap-2">
-                  <Wind className="w-3.5 h-3.5 text-amber-400" />
-                  Plume Dust Blowback (&lt;30m)
+                <span className="inline-flex items-center gap-1.5 truncate">
+                  <Wind className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span className="truncate">Plume Dust &lt;30m</span>
                 </span>
-                <span className="text-[10px] font-mono">
-                  {faults.plumeDustOcclusion ? 'ON (INERTIAL)' : 'OFF'}
+                <span className="text-[10px] font-mono shrink-0 ml-1">
+                  {faults.plumeDustOcclusion ? 'HOLD' : 'OFF'}
                 </span>
               </button>
 
               <button
                 type="button"
                 onClick={toggleImuDrift}
-                className={`flex items-center justify-between rounded-lg border px-3 py-2 text-xs font-medium transition ${
+                className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition ${
                   faults.imuDrift
                     ? 'border-orange-500/60 bg-orange-500/15 text-orange-200'
                     : 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-800'
                 }`}
+                title="Inject gyroscope attitude bias & velocity drift into GNC IMU estimator"
               >
-                <span className="inline-flex items-center gap-2">
-                  <ShieldAlert className="w-3.5 h-3.5 text-orange-400" />
-                  Gyroscope Bias / IMU Drift
+                <span className="inline-flex items-center gap-1.5 truncate">
+                  <ShieldAlert className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                  <span className="truncate">Gyro / IMU Drift</span>
                 </span>
-                <span className="text-[10px] font-mono">
-                  {faults.imuDrift ? 'ON (+BIAS)' : 'OFF'}
+                <span className="text-[10px] font-mono shrink-0 ml-1">
+                  {faults.imuDrift ? '+BIAS' : 'OFF'}
                 </span>
               </button>
             </div>
