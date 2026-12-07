@@ -32,26 +32,19 @@ function computeGlobeSunPosition(phaseDeg: number): [number, number, number] {
   return [-9000 * Math.sin(rad), 900, 9000 * Math.cos(rad)];
 }
 
-const HORIZON_CURVATURE_RADIUS = 95000;
-const HORIZON_RING_RADII = [640, 1000, 1500, 2200, 3100, 4100, 5100, 6000];
-const DISTANT_CRATERS: ReadonlyArray<{ x: number; z: number; r: number; depth: number }> = [
-  { x: -1350, z: -1150, r: 290, depth: 24 },
-  { x: 1450, z: -1650, r: 360, depth: 30 },
-  { x: -2450, z: 980, r: 420, depth: 34 },
-  { x: 2250, z: 1420, r: 340, depth: 26 },
-  { x: -820, z: 1850, r: 260, depth: 22 },
-  { x: 960, z: -980, r: 190, depth: 18 },
-  { x: -3400, z: -2600, r: 510, depth: 40 },
-  { x: 3600, z: -2800, r: 480, depth: 36 },
-  { x: 3900, z: 2400, r: 520, depth: 38 },
-  { x: -3950, z: 2700, r: 490, depth: 35 },
-  { x: 110, z: -3100, r: 440, depth: 32 },
-  { x: -220, z: 3400, r: 460, depth: 34 },
-  { x: -4900, z: -650, r: 540, depth: 42 },
-  { x: 4850, z: 320, r: 500, depth: 38 },
-  { x: 2100, z: -4300, r: 470, depth: 35 },
-  { x: -2150, z: 4250, r: 450, depth: 33 },
-];
+const PATCH_HALF_SIZE = TERRAIN_WORLD_SIZE * 0.5;
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = THREE.MathUtils.clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+/** Curvature height of the global Moon sphere beneath local landing coordinates (x, z). */
+function getMoonSphereHeightAt(x: number, z: number): number {
+  const rSq = x * x + z * z;
+  const maxRSq = MOON_GLOBE_RADIUS * MOON_GLOBE_RADIUS;
+  return Math.sqrt(Math.max(0, maxRSq - rSq)) + MOON_GLOBE_CENTER_Y;
+}
 
 function computeSunPosition(elevDeg: number, azDeg: number, dist: number): [number, number, number] {
   const el = (elevDeg * Math.PI) / 180;
@@ -90,19 +83,27 @@ function LunarTerrainMesh({
     const elevSpan = Math.max(1, terrain.maxElevation - terrain.minElevation);
 
     for (let i = 0; i < vertexCount; i++) {
-      const h = terrain.heights[i];
-      posAttr.setY(i, h);
-
       const x = posAttr.getX(i);
       const z = posAttr.getZ(i);
-      const normH = (h - terrain.minElevation) / elevSpan;
-      // Subtle deterministic micro-albedo variation for lunar regolith texture
+      const demH = terrain.heights[i];
+
+      // Conform outer perimeter smoothly to the underlying Moon sphere curvature
+      // (preserving exact DEM physics elevation inside r <= 272m / 68% half-width)
+      const normR = Math.hypot(x, z) / PATCH_HALF_SIZE;
+      const edgeTaper = smoothstep(0.68, 0.96, normR);
+      const sphereY = getMoonSphereHeightAt(x, z) + 0.14;
+      const blendedY = demH * (1 - edgeTaper) + sphereY * edgeTaper;
+      posAttr.setY(i, blendedY);
+
+      const normH = (demH - terrain.minElevation) / elevSpan;
+      // Match LRO moon.jpg neutral-warm highland regolith albedo and color temperature
       const grain =
-        Math.sin(x * 0.37 + z * 0.29) * Math.cos(x * 0.19 - z * 0.43) * 0.035;
-      const shade = THREE.MathUtils.clamp(0.32 + normH * 0.28 + grain, 0.22, 0.68);
-      colors[i * 3] = shade * 0.99;
-      colors[i * 3 + 1] = shade * 1.0;
-      colors[i * 3 + 2] = shade * 1.03;
+        Math.sin(x * 0.37 + z * 0.29) * Math.cos(x * 0.19 - z * 0.43) * 0.028;
+      const baseShade = THREE.MathUtils.clamp(0.24 + normH * 0.16 + grain, 0.18, 0.44);
+      const shade = baseShade * (1 - edgeTaper) + 0.33 * edgeTaper;
+      colors[i * 3] = shade * 1.03;
+      colors[i * 3 + 1] = shade * 0.99;
+      colors[i * 3 + 2] = shade * 0.94;
     }
 
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
@@ -111,165 +112,57 @@ function LunarTerrainMesh({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [terrain, terrainVersion]);
 
-  const skirtGeometry = useMemo(() => {
-    // Indexed 8-ring planetary horizon skirt extending seamlessly from the 800m x 800m
-    // crater/boulder plateau out to a 6,000m radius with subtle lunar relief & planetary curvature.
-    const N = TERRAIN_GRID_SIZE;
-    const half = TERRAIN_WORLD_SIZE * 0.5;
-    const cell = TERRAIN_WORLD_SIZE / (N - 1);
-
-    const ring: { ix: number; iz: number }[] = [];
-    for (let ix = 0; ix < N; ix++) ring.push({ ix, iz: 0 });
-    for (let iz = 1; iz < N; iz++) ring.push({ ix: N - 1, iz });
-    for (let ix = N - 2; ix >= 0; ix--) ring.push({ ix, iz: N - 1 });
-    for (let iz = N - 2; iz >= 1; iz--) ring.push({ ix: 0, iz });
-
-    const count = ring.length;
-    const ringTotal = 1 + HORIZON_RING_RADII.length;
-    const vertCount = count * ringTotal;
-    const positions = new Float32Array(vertCount * 3);
-    const colors = new Float32Array(vertCount * 3);
-    const indices = new Uint32Array(count * (ringTotal - 1) * 6);
-
-    const elevSpan = Math.max(1, terrain.maxElevation - terrain.minElevation);
-    const edgeColor = (h: number) => {
-      const normH = (h - terrain.minElevation) / elevSpan;
-      return THREE.MathUtils.clamp(0.32 + normH * 0.28, 0.24, 0.58);
-    };
-
-    const sampleDistantHorizon = (px: number, pz: number, rad: number, baseH: number, baseShade: number) => {
-      const dBeyond = Math.max(0, rad - 620);
-      const reliefBlend = THREE.MathUtils.clamp(dBeyond / 750, 0, 1);
-
-      // Gentle rolling maria & distant highlands
-      const hills =
-        Math.sin(px * 0.0026 + pz * 0.0019) * 18 +
-        Math.cos(px * 0.0054 - pz * 0.0048) * 9 +
-        Math.sin(px * 0.0115 - pz * 0.0092) * 3.5;
-
-      let craterDisp = 0;
-      let craterShadeOffset = 0;
-      for (let ci = 0; ci < DISTANT_CRATERS.length; ci++) {
-        const c = DISTANT_CRATERS[ci];
-        const d = Math.hypot(px - c.x, pz - c.z);
-        const u = d / c.r;
-        if (u < 1.35) {
-          if (u < 0.85) {
-            const t = u / 0.85;
-            craterDisp -= c.depth * (1 - t * t);
-            craterShadeOffset -= 0.045 * (1 - t);
-          } else {
-            const t = (u - 0.85) / 0.5;
-            const rim = Math.sin((1 - t) * Math.PI);
-            craterDisp += c.depth * 0.25 * rim;
-            craterShadeOffset += 0.065 * rim;
-          }
+  const radialAlphaMap = useMemo(() => {
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const img = ctx.createImageData(size, size);
+      for (let py = 0; py < size; py++) {
+        const v = (py + 0.5) / size;
+        const dz = (v - 0.5) * 2;
+        for (let px = 0; px < size; px++) {
+          const u = (px + 0.5) / size;
+          const dx = (u - 0.5) * 2;
+          const radial = Math.hypot(dx, dz);
+          const alpha = 1 - smoothstep(0.68, 0.97, radial);
+          const g = Math.round(THREE.MathUtils.clamp(alpha * 255, 0, 255));
+          const o = (py * size + px) * 4;
+          img.data[o] = g;
+          img.data[o + 1] = g;
+          img.data[o + 2] = g;
+          img.data[o + 3] = 255;
         }
       }
-
-      // Realistic gentle downward planetary curvature (~2.8 deg drop across 6,000m limb)
-      const curvDrop = -(dBeyond * dBeyond) / (2 * HORIZON_CURVATURE_RADIUS);
-      const innerApronY = -2.2 + Math.sin(px * 0.011 + pz * 0.008) * 1.1;
-      const anchorY = THREE.MathUtils.lerp(baseH * 0.65 - 1.5, innerApronY, 0.72);
-      const y = anchorY * (1 - reliefBlend) + (-3 + hills + craterDisp) * reliefBlend + curvDrop;
-
-      const mareWave = Math.sin(px * 0.0014 - pz * 0.0011) * 0.055;
-      const fine = Math.sin(px * 0.032 + pz * 0.027) * 0.02;
-      const limbDarken =
-        rad > 5100 ? THREE.MathUtils.lerp(1, 0.78, (rad - 5100) / 900) : 1;
-      const rawShade =
-        THREE.MathUtils.lerp(baseShade, 0.35 + mareWave + craterShadeOffset + fine, 0.3 + 0.7 * reliefBlend) *
-        limbDarken;
-
-      return { y, shade: THREE.MathUtils.clamp(rawShade, 0.18, 0.62) };
-    };
-
-    for (let i = 0; i < count; i++) {
-      const curr = ring[i];
-      const x0 = -half + curr.ix * cell;
-      const z0 = -half + curr.iz * cell;
-      const h0 = terrain.heights[curr.iz * N + curr.ix];
-      const s0 = edgeColor(h0);
-      const len = Math.hypot(x0, z0) || 1;
-      const ux = x0 / len;
-      const uz = z0 / len;
-
-      // Ring 0: exact perimeter match with 800x800 terrain
-      positions[i * 3] = x0;
-      positions[i * 3 + 1] = h0;
-      positions[i * 3 + 2] = z0;
-      colors[i * 3] = s0 * 0.99;
-      colors[i * 3 + 1] = s0;
-      colors[i * 3 + 2] = s0 * 1.03;
-
-      // Rings 1..8: seamless extension out to 6,000m planetary horizon
-      for (let r = 0; r < HORIZON_RING_RADII.length; r++) {
-        const rad = HORIZON_RING_RADII[r];
-        const px = ux * rad;
-        const pz = uz * rad;
-        const pt = sampleDistantHorizon(px, pz, rad, h0, s0);
-        const vIdx = (r + 1) * count + i;
-        positions[vIdx * 3] = px;
-        positions[vIdx * 3 + 1] = pt.y;
-        positions[vIdx * 3 + 2] = pz;
-        colors[vIdx * 3] = pt.shade * 0.99;
-        colors[vIdx * 3 + 1] = pt.shade;
-        colors[vIdx * 3 + 2] = pt.shade * 1.03;
-      }
+      ctx.putImageData(img, 0, 0);
     }
-
-    let idxPtr = 0;
-    for (let r = 0; r < HORIZON_RING_RADII.length; r++) {
-      const innerBase = r * count;
-      const outerBase = (r + 1) * count;
-      for (let i = 0; i < count; i++) {
-        const next = (i + 1) % count;
-        const v00 = innerBase + i;
-        const v01 = innerBase + next;
-        const v10 = outerBase + i;
-        const v11 = outerBase + next;
-
-        indices[idxPtr++] = v00;
-        indices[idxPtr++] = v01;
-        indices[idxPtr++] = v10;
-
-        indices[idxPtr++] = v01;
-        indices[idxPtr++] = v11;
-        indices[idxPtr++] = v10;
-      }
-    }
-
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geo.setIndex(new THREE.BufferAttribute(indices, 1));
-    geo.computeVertexNormals();
-    geo.computeBoundingSphere();
-    return geo;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [terrain, terrainVersion]);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }, []);
 
   useEffect(() => () => geometry.dispose(), [geometry]);
-  useEffect(() => () => skirtGeometry.dispose(), [skirtGeometry]);
+  useEffect(() => () => radialAlphaMap.dispose(), [radialAlphaMap]);
 
   return (
-    <group>
-      <mesh geometry={geometry} receiveShadow>
-        <meshStandardMaterial
-          vertexColors
-          roughness={0.94}
-          metalness={0.04}
-          flatShading={false}
-        />
-      </mesh>
-      <mesh geometry={skirtGeometry}>
-        <meshStandardMaterial
-          vertexColors
-          roughness={0.95}
-          metalness={0.03}
-        />
-      </mesh>
-    </group>
+    <mesh geometry={geometry} renderOrder={1} receiveShadow>
+      <meshStandardMaterial
+        vertexColors
+        alphaMap={radialAlphaMap}
+        transparent
+        alphaTest={0.015}
+        depthWrite
+        polygonOffset
+        polygonOffsetFactor={-1}
+        polygonOffsetUnits={-1}
+        roughness={1.0}
+        metalness={0.0}
+        flatShading={false}
+      />
+    </mesh>
   );
 }
 
@@ -308,12 +201,17 @@ function InstancedBoulders({
     const dummy = new THREE.Object3D();
     for (let i = 0; i < terrain.boulders.length; i++) {
       const b = terrain.boulders[i];
-      dummy.position.set(b.x, b.y, b.z);
+      const normR = Math.hypot(b.x, b.z) / PATCH_HALF_SIZE;
+      const edgeTaper = smoothstep(0.68, 0.96, normR);
+      const fadeScale = 1 - smoothstep(0.84, 0.96, normR);
+      const bY = b.y * (1 - edgeTaper) + (getMoonSphereHeightAt(b.x, b.z) + 0.14) * edgeTaper;
+
+      dummy.position.set(b.x, bY, b.z);
       dummy.rotation.set(b.rotationX, b.rotationY, 0);
       dummy.scale.set(
-        b.radius * b.scaleX,
-        b.radius * b.scaleY,
-        b.radius * b.scaleZ,
+        b.radius * b.scaleX * fadeScale,
+        b.radius * b.scaleY * fadeScale,
+        b.radius * b.scaleZ * fadeScale,
       );
       dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix);
@@ -332,7 +230,7 @@ function InstancedBoulders({
       castShadow
       receiveShadow
     >
-      <meshStandardMaterial color="#585d66" roughness={0.96} metalness={0.05} />
+      <meshStandardMaterial color="#68645e" roughness={1.0} metalness={0.0} />
     </instancedMesh>
   );
 }
@@ -467,13 +365,13 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
         controls.update();
       }
     } else if (cameraMode === 'overview') {
-      camera.position.set(185, 225, 275);
+      camera.position.set(220, 275, 330);
       if (controls) {
-        controls.target.set(35, 20, 0);
+        controls.target.set(20, 0, 0);
         controls.update();
       }
     } else if (cameraMode === 'globe') {
-      camera.position.set(0, MOON_GLOBE_CENTER_Y + 420, 12200);
+      camera.position.set(0, MOON_GLOBE_CENTER_Y + 600, 18400);
       if (controls) {
         controls.target.set(0, MOON_GLOBE_CENTER_Y, 0);
         controls.update();
@@ -719,15 +617,15 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
     <>
       <color attach="background" args={['#02040a']} />
 
-      {/* Modernized Starfield Cubemap Skybox, 4K Textured Moon Sphere (globe only) & Earthrise */}
+      {/* Starfield Cubemap Skybox & Distant Earthrise (hidden during nadir CV capture) */}
       <group ref={celestialGroupRef}>
         <StarfieldSkybox />
         <DeepSpaceStarfield />
-        {cameraMode === 'globe' ? (
-          <FullMoonSphere onStatusChange={setMoonTextureStatus} />
-        ) : null}
         <CelestialEarthAndSun sunPosition={activeSunPos} />
       </group>
+
+      {/* 4K Textured 3D Moon Globe rendered continuously beneath the seamless DEM patch (visible to nadir CV too) */}
+      <FullMoonSphere onStatusChange={setMoonTextureStatus} />
 
       {/* Subtle ambient fill (~0.085) keeping dark hemisphere visible like MoonDemo max(0.07, dot(...)) */}
       <ambientLight intensity={0.085} />
@@ -775,8 +673,8 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
         enableDamping
         dampingFactor={0.08}
         maxPolarAngle={cameraMode === 'globe' ? Math.PI : Math.PI * 0.495}
-        minDistance={cameraMode === 'globe' ? MOON_GLOBE_RADIUS * 1.32 : 8}
-        maxDistance={cameraMode === 'globe' ? 24000 : 2400}
+        minDistance={cameraMode === 'globe' ? MOON_GLOBE_RADIUS * 1.28 : 8}
+        maxDistance={cameraMode === 'globe' ? 32000 : 3200}
       />
 
       {/* Lunar Surface & Instanced Boulders (hidden visually in Full Moon globe mode, restored for nadir CV) */}
@@ -982,7 +880,7 @@ export function LunarScene() {
         dpr={dpr}
         frameloop="demand"
         shadows
-        camera={{ fov: 48, near: 0.5, far: 45000, position: [308, 612, 18] }}
+        camera={{ fov: 48, near: 0.5, far: 55000, position: [308, 612, 18] }}
         gl={{ antialias: true, powerPreference: 'low-power' }}
       >
         <SceneContent cameraMode={cameraMode} />

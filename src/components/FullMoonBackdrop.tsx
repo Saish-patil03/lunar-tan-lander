@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 
-export const MOON_GLOBE_RADIUS = 3000;
-export const MOON_GLOBE_CENTER_Y = -3035;
+export const MOON_GLOBE_RADIUS = 4500;
+export const MOON_GLOBE_CENTER_Y = -4505;
 
 export type MoonTextureStatus = 'idle' | 'loading' | 'ready' | 'error';
 
@@ -113,8 +113,8 @@ export function FullMoonSphere({
     normalMap: THREE.Texture | null;
   }>({ colorMap: null, normalMap: null });
 
-  const geometry = useMemo(() => new THREE.SphereGeometry(MOON_GLOBE_RADIUS, 96, 64), []);
-  const normalScale = useMemo(() => new THREE.Vector2(1.15, 1.15), []);
+  const geometry = useMemo(() => new THREE.SphereGeometry(MOON_GLOBE_RADIUS, 128, 128), []);
+  const normalScale = useMemo(() => new THREE.Vector2(1.45, 1.45), []);
   const matRef = useRef<THREE.MeshStandardMaterial>(null);
 
   useEffect(() => () => geometry.dispose(), [geometry]);
@@ -133,7 +133,7 @@ export function FullMoonSphere({
 
     onStatusChange?.('loading');
     const loader = new THREE.TextureLoader();
-    const maxAniso = Math.min(4, gl.capabilities.getMaxAnisotropy());
+    const maxAniso = gl.capabilities.getMaxAnisotropy();
     let loadedCount = 0;
 
     const handleLoaded = () => {
@@ -160,6 +160,8 @@ export function FullMoonSphere({
           return;
         }
         tex.colorSpace = THREE.SRGBColorSpace;
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
         tex.anisotropy = maxAniso;
         tex.needsUpdate = true;
         colorTex = tex;
@@ -178,6 +180,8 @@ export function FullMoonSphere({
         }
         // Explicitly preserve linear space for tangent-space normal vectors
         tex.colorSpace = THREE.NoColorSpace;
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
         tex.anisotropy = maxAniso;
         tex.needsUpdate = true;
         normTex = tex;
@@ -205,13 +209,16 @@ export function FullMoonSphere({
   return (
     <mesh
       position={[0, MOON_GLOBE_CENTER_Y, 0]}
-      rotation={[0, -Math.PI * 0.5, 0]}
+      // Rotate [-PI/2, 0, -PI/2] so equatorial highlands (u=0.25, v=0.5) sit under the +Y landing zone,
+      // nearside maria (u=0.5, v=0.5) face +Z, and UV poles sit sideways along +-X away from view
+      rotation={[-Math.PI / 2, 0, -Math.PI / 2]}
       geometry={geometry}
+      renderOrder={0}
       receiveShadow
     >
       <meshStandardMaterial
         ref={matRef}
-        color={maps.colorMap ? '#ffffff' : '#64748b'}
+        color={maps.colorMap ? '#ffffff' : '#8e8a84'}
         map={maps.colorMap}
         normalMap={maps.normalMap}
         normalScale={normalScale}
@@ -284,9 +291,9 @@ export function CelestialEarthAndSun({
   return (
     <group>
       {/* Distant Earthrise above lunar horizon */}
-      <group position={[-5800, 2900, -12500]} rotation={[0.25, -0.8, 0.15]}>
+      <group position={[-8500, 4200, -18500]} rotation={[0.25, -0.8, 0.15]}>
         <mesh>
-          <sphereGeometry args={[680, 32, 24]} />
+          <sphereGeometry args={[920, 32, 24]} />
           <meshStandardMaterial
             map={earthTexture}
             roughness={0.78}
@@ -296,7 +303,7 @@ export function CelestialEarthAndSun({
           />
         </mesh>
         <mesh scale={1.045}>
-          <sphereGeometry args={[680, 28, 20]} />
+          <sphereGeometry args={[920, 28, 20]} />
           <meshBasicMaterial
             color="#38bdf8"
             transparent
