@@ -282,6 +282,7 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
   const orbitalBeaconRef = useRef<THREE.Group>(null);
   const origMarkerRef = useRef<THREE.Group>(null);
   const safeTargetRef = useRef<THREE.Group>(null);
+  const dustHaloRef = useRef<THREE.Mesh>(null);
   const padCamPosRef = useRef(new THREE.Vector3(21, 7, 21.5));
   const desiredPadPosScratch = useMemo(() => new THREE.Vector3(), []);
 
@@ -302,12 +303,28 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
     return new THREE.Line(geo, mat);
   }, []);
 
+  // Pre-allocated terrain-following Reachability Landing Footprint Ellipse (64 segments closed loop)
+  const REACH_POINTS = 65;
+  const reachabilityLine = useMemo(() => {
+    const geo = new THREE.BufferGeometry();
+    const positions = new Float32Array(REACH_POINTS * 3);
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.LineBasicMaterial({
+      color: '#22d3ee',
+      transparent: true,
+      opacity: 0.82,
+    });
+    return new THREE.Line(geo, mat);
+  }, []);
+
   useEffect(() => {
     return () => {
       trajectoryLine.geometry.dispose();
       (trajectoryLine.material as THREE.Material).dispose();
+      reachabilityLine.geometry.dispose();
+      (reachabilityLine.material as THREE.Material).dispose();
     };
-  }, [trajectoryLine]);
+  }, [trajectoryLine, reachabilityLine]);
 
   // Register R3F invalidate callback for throttled Eco/Perf frame loop
   useEffect(() => {
@@ -540,6 +557,65 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
     }
     posAttr.needsUpdate = true;
 
+    // 5b. Update Real-Time Propellant/ΔV Reachability Landing Footprint Ellipse & Dust Plume Halo
+    const showReach =
+      !lander.landed && gnc.controlMode !== 'ato' && cameraMode !== 'globe';
+    reachabilityLine.visible = showReach;
+    if (showReach) {
+      const env = gnc.reachability;
+      const rPosAttr = reachabilityLine.geometry.attributes.position as THREE.BufferAttribute;
+      const rArr = rPosAttr.array as Float32Array;
+      const cosH = Math.cos(env.headingRad);
+      const sinH = Math.sin(env.headingRad);
+      for (let i = 0; i < REACH_POINTS; i++) {
+        const theta = (i / (REACH_POINTS - 1)) * Math.PI * 2;
+        const lx = Math.cos(theta) * env.semiMajorM;
+        const lz = Math.sin(theta) * env.semiMinorM;
+        const wx = THREE.MathUtils.clamp(env.centerX + lx * cosH - lz * sinH, -390, 390);
+        const wz = THREE.MathUtils.clamp(env.centerZ + lx * sinH + lz * cosH, -390, 390);
+        const wy = terrain.getElevation(wx, wz) + 0.48;
+        rArr[i * 3] = wx;
+        rArr[i * 3 + 1] = wy;
+        rArr[i * 3 + 2] = wz;
+      }
+      rPosAttr.needsUpdate = true;
+      const rMat = reachabilityLine.material as THREE.LineBasicMaterial;
+      if (!env.feasible || gnc.divertFeasible === false) {
+        rMat.color.set('#fb7185');
+      } else if (env.availDivertDv < 45) {
+        rMat.color.set('#f59e0b');
+      } else {
+        rMat.color.set('#22d3ee');
+      }
+    }
+
+    const localAgl = Math.max(
+      0,
+      lander.position.y - terrain.getElevation(lander.position.x, lander.position.z),
+    );
+    const dustFactor =
+      buf.faults.plumeDustOcclusion && lander.engineOn && localAgl < 30
+        ? THREE.MathUtils.clamp((30 - localAgl) / 26, 0, 1) *
+          (0.45 + 0.55 * lander.throttle)
+        : 0;
+
+    if (dustHaloRef.current) {
+      const showDust = dustFactor > 0.04 && cameraMode !== 'globe';
+      dustHaloRef.current.visible = showDust;
+      if (showDust) {
+        const groundBelow = terrain.getElevation(lander.position.x, lander.position.z);
+        const haloScale = 4.5 + dustFactor * 14.0;
+        dustHaloRef.current.position.set(
+          lander.position.x,
+          groundBelow + 0.45,
+          lander.position.z,
+        );
+        dustHaloRef.current.scale.set(haloScale, haloScale, 1);
+        const haloMat = dustHaloRef.current.material as THREE.MeshBasicMaterial;
+        haloMat.opacity = 0.16 + dustFactor * 0.28;
+      }
+    }
+
     // 6. Camera Tracking by View Mode
     if (cameraMode === 'chase' && controlsRef.current) {
       deltaVec.set(
@@ -614,6 +690,7 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
       hidden,
       forceCapture,
       noiseMultiplier,
+      dustFactor,
     );
     scene.background = prevBg;
     if (wasGlobeMode && surfaceGroupRef.current) {
@@ -835,6 +912,19 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
       {/* Guidance Overlays (Hidden during nadir camera sensor capture) */}
       <group ref={overlaysGroupRef}>
         <primitive object={trajectoryLine} />
+        <primitive object={reachabilityLine} />
+
+        {/* Regolith Plume Blowback Dust Halo below 30 m AGL when fault injected */}
+        <mesh ref={dustHaloRef} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
+          <ringGeometry args={[0.35, 1.0, 28]} />
+          <meshBasicMaterial
+            color="#d6d3d1"
+            transparent
+            opacity={0.32}
+            depthWrite={false}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
 
         {/* Orbital Telemetry Beacon visible in Full Moon globe mode */}
         {cameraMode === 'globe' && (

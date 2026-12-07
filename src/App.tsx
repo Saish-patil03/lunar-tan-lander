@@ -9,16 +9,20 @@ import {
   EyeOff,
   FastForward,
   Flame,
+  Gamepad2,
   Lock,
   Mountain,
   Pause,
   Play,
   Radio,
+  Rocket,
   RotateCcw,
+  ShieldAlert,
   Shuffle,
   Sun,
   Upload,
   Waves,
+  Wind,
   Zap,
 } from 'lucide-react';
 import {
@@ -26,17 +30,20 @@ import {
   getCappedPixelRatio,
   useSimStore,
 } from './state/simStore';
+import { DEFAULT_LANDER_PARAMS } from './sim/physics';
 import { LunarScene } from './components/LunarScene';
 import { NadirSensorPreview } from './components/NadirSensorPreview';
 import { TelemetrySparklines } from './components/TelemetrySparklines';
 import { FlightReadinessModal } from './components/FlightReadinessModal';
-import { GncPhase } from './sim/gnc';
+import { GncPhase, TerminalHoverStatus } from './sim/gnc';
 
 const PHASE_LABELS: Record<GncPhase, string> = {
   BRAKING: 'BRAKING',
   HAZARD_DETECTION: 'HAZARD DETECTION',
   DIVERT_APPROACH: 'DIVERT',
   TERMINAL_DESCENT: 'TERMINAL',
+  MANUAL: 'MANUAL',
+  ATO: 'ATO ESCAPE',
   LANDED: 'TOUCHDOWN',
   ABORT: 'ABORT',
 };
@@ -46,8 +53,26 @@ const PHASE_BADGE_STYLES: Record<GncPhase, string> = {
   HAZARD_DETECTION: 'border-cyan-500/40 bg-cyan-500/15 text-cyan-300',
   DIVERT_APPROACH: 'border-violet-500/40 bg-violet-500/15 text-violet-300',
   TERMINAL_DESCENT: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300',
+  MANUAL: 'border-sky-400/50 bg-sky-500/20 text-sky-200',
+  ATO: 'border-rose-400/60 bg-rose-500/25 text-rose-200',
   LANDED: 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200',
   ABORT: 'border-rose-500/60 bg-rose-500/20 text-rose-200',
+};
+
+const HOVER_STATUS_LABELS: Record<TerminalHoverStatus, string> = {
+  PENDING: '15m CHECK QUEUED',
+  HOVER_CHECKING: '15m HOVER VERIFYING',
+  RETARGETING: '15m HOVER RETARGET',
+  VERIFIED: '15m FOOTPAD VERIFIED',
+  INERTIAL_HOLD: 'INERTIAL HOLD (<30m)',
+};
+
+const HOVER_STATUS_STYLES: Record<TerminalHoverStatus, string> = {
+  PENDING: 'border-slate-700 bg-slate-800/70 text-slate-300',
+  HOVER_CHECKING: 'border-amber-400/50 bg-amber-500/15 text-amber-200',
+  RETARGETING: 'border-violet-400/60 bg-violet-500/20 text-violet-200',
+  VERIFIED: 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200',
+  INERTIAL_HOLD: 'border-amber-500/55 bg-amber-950/70 text-amber-200',
 };
 
 const CAMERA_MODES: { id: CameraViewMode; label: string }[] = [
@@ -79,6 +104,10 @@ export function App() {
   const toggleEcoMode = useSimStore((s) => s.toggleEcoMode);
   const toggleSimSpeed = useSimStore((s) => s.toggleSimSpeed);
   const toggleAutonomy = useSimStore((s) => s.toggleAutonomy);
+  const toggleControlMode = useSimStore((s) => s.toggleControlMode);
+  const setManualCommand = useSimStore((s) => s.setManualCommand);
+  const triggerAtoEscape = useSimStore((s) => s.triggerAtoEscape);
+  const toggleAutoAto = useSimStore((s) => s.toggleAutoAto);
   const setCameraMode = useSimStore((s) => s.setCameraMode);
   const toggleLightingMode = useSimStore((s) => s.toggleLightingMode);
   const setLunarPhaseDeg = useSimStore((s) => s.setLunarPhaseDeg);
@@ -92,6 +121,8 @@ export function App() {
   );
   const toggleThrustLoss20 = useSimStore((s) => s.toggleThrustLoss20);
   const toggleHighSensorNoise = useSimStore((s) => s.toggleHighSensorNoise);
+  const togglePlumeDustOcclusion = useSimStore((s) => s.togglePlumeDustOcclusion);
+  const toggleImuDrift = useSimStore((s) => s.toggleImuDrift);
   const runMonteCarloVerification = useSimStore(
     (s) => s.runMonteCarloVerification,
   );
@@ -121,6 +152,36 @@ export function App() {
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
   }, [running, ecoMode, advanceSimulationFrame]);
+
+  // Keyboard flight controls when Manual Override mode is active
+  useEffect(() => {
+    if (telemetry.controlMode !== 'manual' || telemetry.landed) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      const cmd = useSimStore.getState().telemetry.manualCommand;
+      const key = ev.key.toLowerCase();
+      if (key === 'w' || ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        setManualCommand({ pitchDeg: cmd.pitchDeg + 3 });
+      } else if (key === 's' || ev.key === 'ArrowDown') {
+        ev.preventDefault();
+        setManualCommand({ pitchDeg: cmd.pitchDeg - 3 });
+      } else if (key === 'a' || ev.key === 'ArrowLeft') {
+        ev.preventDefault();
+        setManualCommand({ rollDeg: cmd.rollDeg - 3 });
+      } else if (key === 'd' || ev.key === 'ArrowRight') {
+        ev.preventDefault();
+        setManualCommand({ rollDeg: cmd.rollDeg + 3 });
+      } else if (key === 'e' || key === ']') {
+        setManualCommand({ throttle: cmd.throttle + 0.05 });
+      } else if (key === 'q' || key === '[') {
+        setManualCommand({ throttle: cmd.throttle - 0.05 });
+      } else if (key === 'r') {
+        setManualCommand({ pitchDeg: 0, rollDeg: 0 });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [telemetry.controlMode, telemetry.landed, setManualCommand]);
 
   const handleDemUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -261,27 +322,62 @@ export function App() {
             ) : null}
           </div>
 
-          {/* Top-Right Autonomy Toggle & Target Legend */}
+          {/* Top-Right Autonomy, Flight Control & ATO Escape Controls */}
           <div className="absolute top-3 right-3 flex flex-col items-end gap-2">
-            <button
-              type="button"
-              onClick={toggleAutonomy}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium backdrop-blur transition ${
-                autonomyEnabled
-                  ? 'border-cyan-500/45 bg-slate-950/80 text-cyan-200 hover:bg-cyan-500/15'
-                  : 'border-rose-500/60 bg-rose-950/80 text-rose-200 hover:bg-rose-900/80'
-              }`}
-              title="Toggle autonomous Vision-TRN hazard avoidance vs Blind Landing"
-            >
-              {autonomyEnabled ? (
-                <Eye className="w-3.5 h-3.5 text-cyan-300" />
-              ) : (
-                <EyeOff className="w-3.5 h-3.5 text-rose-300" />
-              )}
-              {autonomyEnabled ? 'Autonomy ON (TRN)' : 'Autonomy OFF (Blind Landing)'}
-            </button>
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
+              <button
+                type="button"
+                onClick={toggleAutonomy}
+                disabled={telemetry.controlMode !== 'auto' || telemetry.landed}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium backdrop-blur transition disabled:opacity-50 ${
+                  autonomyEnabled
+                    ? 'border-cyan-500/45 bg-slate-950/80 text-cyan-200 hover:bg-cyan-500/15'
+                    : 'border-rose-500/60 bg-rose-950/80 text-rose-200 hover:bg-rose-900/80'
+                }`}
+                title="Toggle autonomous Vision-TRN hazard avoidance vs Blind Landing"
+              >
+                {autonomyEnabled ? (
+                  <Eye className="w-3.5 h-3.5 text-cyan-300" />
+                ) : (
+                  <EyeOff className="w-3.5 h-3.5 text-rose-300" />
+                )}
+                {autonomyEnabled ? 'Autonomy ON (TRN)' : 'Autonomy OFF (Blind)'}
+              </button>
 
-            <div className="pointer-events-none rounded-lg border border-slate-800/90 bg-slate-950/75 px-2.5 py-1 text-[10px] font-mono backdrop-blur flex items-center gap-2">
+              <button
+                type="button"
+                onClick={toggleControlMode}
+                disabled={telemetry.landed || telemetry.phase === 'ABORT' || telemetry.controlMode === 'ato'}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium backdrop-blur transition disabled:opacity-45 ${
+                  telemetry.controlMode === 'manual'
+                    ? 'border-sky-400/70 bg-sky-500/20 text-sky-100'
+                    : 'border-slate-700 bg-slate-950/80 text-slate-200 hover:bg-slate-800/80'
+                }`}
+                title="Switch between closed-loop AUTO guidance and Manual Pilot attitude/throttle override"
+              >
+                <Gamepad2 className="w-3.5 h-3.5 text-sky-300" />
+                {telemetry.controlMode === 'manual' ? 'MANUAL ON' : 'Manual Override'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => triggerAtoEscape('MANUAL FLIGHT DIRECTOR ATO')}
+                disabled={telemetry.landed || telemetry.phase === 'ABORT' || telemetry.controlMode === 'ato' || telemetry.fuel <= 1}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold backdrop-blur transition disabled:opacity-45 ${
+                  telemetry.controlMode === 'ato'
+                    ? 'border-rose-400 bg-rose-500/30 text-rose-100'
+                    : telemetry.atoRecommendedReason
+                      ? 'animate-pulse border-rose-400 bg-rose-600/30 text-rose-100 hover:bg-rose-600/45'
+                      : 'border-rose-500/55 bg-rose-950/80 text-rose-200 hover:bg-rose-800/70'
+                }`}
+                title="Trigger automated Abort-to-Orbit (ATO) full-thrust escape ascent burn"
+              >
+                <Rocket className="w-3.5 h-3.5 text-rose-300" />
+                {telemetry.controlMode === 'ato' ? 'ATO BURNING' : 'Abort-to-Orbit (ATO)'}
+              </button>
+            </div>
+
+            <div className="pointer-events-none rounded-lg border border-slate-800/90 bg-slate-950/75 px-2.5 py-1 text-[10px] font-mono backdrop-blur flex flex-wrap items-center gap-2">
               <span className="flex items-center gap-1 text-rose-300">
                 <span className="inline-block h-2 w-2 rounded-sm bg-rose-500" />
                 Hazard ({telemetry.originalTargetX}, {telemetry.originalTargetZ})
@@ -291,8 +387,103 @@ export function App() {
                 <span className="inline-block h-2 w-2 rounded-full bg-emerald-400" />
                 Safe ({telemetry.targetX.toFixed(1)}, {telemetry.targetZ.toFixed(1)})
               </span>
+              <span className="text-slate-600">|</span>
+              <span className="flex items-center gap-1 text-cyan-300">
+                <span className="inline-block h-2 w-2 rounded-full border border-cyan-400" />
+                Reach {Math.round(telemetry.reachabilityRadiusM)}m
+              </span>
             </div>
           </div>
+
+          {/* Manual Attitude & Throttle Control Pad (shown when Manual Override active) */}
+          {telemetry.controlMode === 'manual' && !telemetry.landed ? (
+            <div className="absolute bottom-16 right-3 w-64 rounded-xl border border-sky-500/45 bg-slate-950/90 p-3 text-xs backdrop-blur flex flex-col gap-2 shadow-lg">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold text-sky-300">
+                  <Gamepad2 className="w-3.5 h-3.5" />
+                  MANUAL FLIGHT STICK
+                </span>
+                <button
+                  type="button"
+                  onClick={toggleControlMode}
+                  className="rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-mono text-cyan-200 hover:bg-cyan-500/25"
+                >
+                  Resume AUTO
+                </button>
+              </div>
+
+              <label className="flex flex-col gap-0.5 text-[10px] font-mono text-slate-300">
+                <div className="flex justify-between">
+                  <span>PITCH (-X/+X · W/S)</span>
+                  <span className="text-sky-300">{telemetry.manualCommand.pitchDeg.toFixed(0)}°</span>
+                </div>
+                <input
+                  type="range"
+                  min={-35}
+                  max={35}
+                  step={1}
+                  value={Math.round(telemetry.manualCommand.pitchDeg)}
+                  onChange={(e) => setManualCommand({ pitchDeg: Number(e.target.value) })}
+                  className="accent-sky-400 cursor-pointer"
+                />
+              </label>
+
+              <label className="flex flex-col gap-0.5 text-[10px] font-mono text-slate-300">
+                <div className="flex justify-between">
+                  <span>ROLL (-Z/+Z · A/D)</span>
+                  <span className="text-sky-300">{telemetry.manualCommand.rollDeg.toFixed(0)}°</span>
+                </div>
+                <input
+                  type="range"
+                  min={-35}
+                  max={35}
+                  step={1}
+                  value={Math.round(telemetry.manualCommand.rollDeg)}
+                  onChange={(e) => setManualCommand({ rollDeg: Number(e.target.value) })}
+                  className="accent-sky-400 cursor-pointer"
+                />
+              </label>
+
+              <label className="flex flex-col gap-0.5 text-[10px] font-mono text-slate-300">
+                <div className="flex justify-between">
+                  <span>THROTTLE (Q/E)</span>
+                  <span className="text-amber-300">{Math.round(telemetry.manualCommand.throttle * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={20}
+                  max={100}
+                  step={1}
+                  value={Math.round(telemetry.manualCommand.throttle * 100)}
+                  onChange={(e) => setManualCommand({ throttle: Number(e.target.value) / 100 })}
+                  className="accent-amber-400 cursor-pointer"
+                />
+              </label>
+
+              <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => setManualCommand({ pitchDeg: 0, rollDeg: 0 })}
+                  className="rounded border border-slate-700 bg-slate-800/90 py-1 text-[10px] font-mono text-slate-200 hover:bg-slate-700"
+                >
+                  Level 0° (R)
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setManualCommand({
+                      throttle:
+                        (telemetry.mass * DEFAULT_LANDER_PARAMS.lunarGravity) /
+                        (DEFAULT_LANDER_PARAMS.maxThrust * (faults.thrustLoss20 ? 0.8 : 1.0)),
+                    })
+                  }
+                  className="rounded border border-amber-500/40 bg-amber-500/15 py-1 text-[10px] font-mono text-amber-200 hover:bg-amber-500/25"
+                >
+                  Hover Trim
+                </button>
+              </div>
+            </div>
+          ) : null}
 
           {/* Bottom-Left Playback & Thermal Controls Bar */}
           <div className="absolute bottom-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
@@ -468,6 +659,51 @@ export function App() {
               </span>
             </div>
 
+            <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-slate-800/80 text-[10px] font-mono">
+              <span
+                className={`rounded border px-1.5 py-0.5 ${
+                  HOVER_STATUS_STYLES[telemetry.terminalHoverStatus]
+                }`}
+              >
+                {HOVER_STATUS_LABELS[telemetry.terminalHoverStatus]}
+              </span>
+
+              <div className="flex items-center gap-1.5">
+                {telemetry.imuDriftErrorDeg > 0.05 ? (
+                  <span className="rounded border border-amber-500/45 bg-amber-500/15 px-1.5 py-0.5 text-amber-200">
+                    IMU BIAS {telemetry.imuDriftErrorDeg.toFixed(1)}°
+                  </span>
+                ) : null}
+
+                <button
+                  type="button"
+                  onClick={toggleAutoAto}
+                  className={`rounded border px-1.5 py-0.5 transition ${
+                    telemetry.autoAtoEnabled
+                      ? 'border-cyan-500/35 bg-cyan-500/10 text-cyan-200'
+                      : 'border-slate-700 bg-slate-800 text-slate-400'
+                  }`}
+                  title="Auto-trigger Abort-to-Orbit if all sites unrecoverable or fuel critical"
+                >
+                  Auto-ATO: {telemetry.autoAtoEnabled ? 'ON' : 'OFF'}
+                </button>
+              </div>
+            </div>
+
+            {telemetry.phase === 'ATO' ? (
+              <div
+                className={`mt-0.5 rounded-md border px-2.5 py-1.5 font-mono text-[11px] ${
+                  telemetry.atoOrbitAchieved
+                    ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                    : 'border-rose-400/60 bg-rose-500/20 text-rose-200'
+                }`}
+              >
+                {telemetry.atoOrbitAchieved
+                  ? 'ATO SAFE ASCENT TRAJECTORY ESTABLISHED'
+                  : `ATO ASCENT BURN ACTIVE · ${telemetry.atoReason ?? 'ESCAPE'}`}
+              </div>
+            ) : null}
+
             <div className="md:hidden text-[10px] font-mono text-amber-300 pt-1 border-t border-slate-800">
               EARTH SIGNAL DELAY: 1.28s — AUTONOMOUS MODE LOCKED
             </div>
@@ -555,6 +791,42 @@ export function App() {
                 </span>
                 <span className="text-[10px] font-mono">
                   {faults.highSensorNoise ? 'ON (4.5× σ)' : 'OFF'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={togglePlumeDustOcclusion}
+                className={`flex items-center justify-between rounded-lg border px-3 py-2 text-xs font-medium transition ${
+                  faults.plumeDustOcclusion
+                    ? 'border-amber-500/60 bg-amber-500/15 text-amber-200'
+                    : 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-800'
+                }`}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Wind className="w-3.5 h-3.5 text-amber-400" />
+                  Plume Dust Blowback (&lt;30m)
+                </span>
+                <span className="text-[10px] font-mono">
+                  {faults.plumeDustOcclusion ? 'ON (INERTIAL)' : 'OFF'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleImuDrift}
+                className={`flex items-center justify-between rounded-lg border px-3 py-2 text-xs font-medium transition ${
+                  faults.imuDrift
+                    ? 'border-orange-500/60 bg-orange-500/15 text-orange-200'
+                    : 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-800'
+                }`}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <ShieldAlert className="w-3.5 h-3.5 text-orange-400" />
+                  Gyroscope Bias / IMU Drift
+                </span>
+                <span className="text-[10px] font-mono">
+                  {faults.imuDrift ? 'ON (+BIAS)' : 'OFF'}
                 </span>
               </button>
             </div>

@@ -6,6 +6,11 @@ import {
   clamp,
   rotateVecByQuat,
 } from '../sim/physics';
+import {
+  ReachabilityEnvelope,
+  computeReachabilityEnvelope,
+  evaluateReachabilityNormalizedSq,
+} from '../sim/gnc';
 import { LunarTerrainData } from '../sim/terrain';
 
 export interface VisionInput {
@@ -29,6 +34,7 @@ export interface VisionInput {
   originalTarget: { x: number; z: number };
   deltaVRemaining: number;
   legSpan?: number;
+  dustFactor?: number;
 }
 
 export interface VisionOutput {
@@ -51,6 +57,8 @@ export interface VisionOutput {
   marginalPixelCount: number;
   erosionRadiusPx: number;
   metersPerPixel: number;
+  reachability: ReachabilityEnvelope;
+  opticalOccluded: boolean;
 }
 
 const MAX_SLOPE_HAZARD_DEG = 10.0;
@@ -231,6 +239,7 @@ export function analyzeNadirFrame(input: VisionInput): VisionOutput {
   const integralW = width + 1;
   const integral = new Uint32Array(integralW * (height + 1));
   let sumLum = 0;
+  let sumLumSq = 0;
 
   for (let y = 0; y < height; y++) {
     let rowSum = 0;
@@ -240,11 +249,15 @@ export function analyzeNadirFrame(input: VisionInput): VisionOutput {
     for (let x = 0; x < width; x++) {
       const lum = grayscale[rowOff + x];
       sumLum += lum;
+      sumLumSq += lum * lum;
       rowSum += lum;
       integral[intCurr + x + 1] = integral[intPrev + x + 1] + rowSum;
     }
   }
   const meanLum = sumLum / pixelCount;
+  const lumStd = Math.sqrt(Math.max(0, sumLumSq / pixelCount - meanLum * meanLum));
+  const dustFactor = input.dustFactor ?? 0;
+  const opticalOccluded = dustFactor >= 0.42 || (dustFactor >= 0.25 && lumStd < 16);
 
   // Compute Sobel gradient magnitude
   const sobelGrad = new Float32Array(pixelCount);
@@ -451,14 +464,15 @@ export function analyzeNadirFrame(input: VisionInput): VisionOutput {
   const altAgl = Math.max(5, input.altitude);
   const estTimeRemaining =
     altAgl / Math.max(2.0, Math.abs(input.landerVel.y) + 1.5) + 10;
-  const verticalDvReserve =
-    DEFAULT_LANDER_PARAMS.lunarGravity * estTimeRemaining +
-    Math.abs(input.landerVel.y) +
-    10;
-  const availDivertDv = Math.max(0, input.deltaVRemaining - verticalDvReserve);
-  const baseReachM = Math.max(12, Math.min(140, availDivertDv * 1.8));
-  const altReachM = altAgl > 250 ? Math.max(baseReachM, altAgl * 1.25) : Math.max(20, altAgl * 0.72);
-  const maxReachM = Math.min(baseReachM, altReachM);
+  const reachability = computeReachabilityEnvelope(
+    input.landerPos,
+    input.landerVel,
+    altAgl,
+    input.deltaVRemaining,
+    input.currentTarget,
+    DEFAULT_LANDER_PARAMS,
+  );
+  const availDivertDv = reachability.availDivertDv;
 
   let bestScore = -1;
   let bestIdx = centerIdx;
@@ -497,9 +511,14 @@ export function analyzeNadirFrame(input: VisionInput): VisionOutput {
         worldZ[idx] - input.currentTarget.z,
       );
       const estDivertDv = (2 * divertDistM) / Math.max(8, estTimeRemaining) + 0.12 * divertDistM;
+      const reachNormSq = evaluateReachabilityNormalizedSq(
+        worldX[idx],
+        worldZ[idx],
+        reachability,
+      );
 
-      // 4) Reachability within remaining fuel & altitude budget
-      if (divertDistM > maxReachM || (altAgl <= 250 && estDivertDv > availDivertDv * 0.9)) {
+      // 4) Reachability within remaining fuel & altitude elliptical footprint
+      if (reachNormSq > 1.02 || (altAgl <= 250 && estDivertDv > availDivertDv * 0.9)) {
         continue;
       }
 
@@ -560,42 +579,53 @@ export function analyzeNadirFrame(input: VisionInput): VisionOutput {
   const divertTriggered = hasSafeCandidate && (!currentTargetSafe || shiftFromOriginal > 6.0);
 
   const safeClusterFactor = clamp(safePixelCount / 140, 0, 1);
-  const confidence = hasSafeCandidate
+  const rawConfidence = hasSafeCandidate
     ? Math.round(clamp((bestScore * 0.72 + safeClusterFactor * 0.28) * 100, 15, 99))
     : 0;
+  const confidence = opticalOccluded
+    ? Math.min(rawConfidence || 24, Math.round(clamp((1 - dustFactor) * 45, 12, 28)))
+    : rawConfidence;
 
   // --- Render 128x128 Colorized Hazard Costmap ---
   const costmapRgba = new Uint8Array(pixelCount * 4);
   for (let i = 0; i < pixelCount; i++) {
     const shade = 0.45 + 0.55 * (grayscale[i] / 255);
+    const inFootprint =
+      evaluateReachabilityNormalizedSq(worldX[i], worldZ[i], reachability) <= 1.0;
+    const reachDim = inFootprint ? 1.0 : 0.6;
     const distHazardM = distToHazardPx[i] * metersPerPixel;
     const o = i * 4;
 
-    if (rawHazard[i]) {
+    if (opticalOccluded) {
+      // Softened dusty slate/amber wash showing degraded optical visibility under blowback
+      costmapRgba[o] = Math.round((135 * shade + 40) * reachDim);
+      costmapRgba[o + 1] = Math.round((120 * shade + 35) * reachDim);
+      costmapRgba[o + 2] = Math.round((95 * shade + 28) * reachDim);
+    } else if (rawHazard[i]) {
       // Red: raw boulder / shadow / steep slope hazard (> 10 deg)
-      costmapRgba[o] = Math.round(235 * shade);
-      costmapRgba[o + 1] = Math.round(45 * shade);
-      costmapRgba[o + 2] = Math.round(45 * shade);
+      costmapRgba[o] = Math.round(235 * shade * reachDim);
+      costmapRgba[o + 1] = Math.round(45 * shade * reachDim);
+      costmapRgba[o + 2] = Math.round(45 * shade * reachDim);
     } else if (distHazardM < effectiveSafetyM) {
       // Soft Red-Orange: footprint safety-margin buffer (erosion zone)
-      costmapRgba[o] = Math.round(220 * shade);
-      costmapRgba[o + 1] = Math.round(85 * shade);
-      costmapRgba[o + 2] = Math.round(45 * shade);
+      costmapRgba[o] = Math.round(220 * shade * reachDim);
+      costmapRgba[o + 1] = Math.round(85 * shade * reachDim);
+      costmapRgba[o + 2] = Math.round(45 * shade * reachDim);
     } else if (marginalMask[i] || distHazardM < effectiveSafetyM + 2.5) {
       // Yellow: marginal slope (6.5-10 deg) or narrow clearance margin
-      costmapRgba[o] = Math.round(235 * shade);
-      costmapRgba[o + 1] = Math.round(188 * shade);
-      costmapRgba[o + 2] = Math.round(32 * shade);
+      costmapRgba[o] = Math.round(235 * shade * reachDim);
+      costmapRgba[o + 1] = Math.round(188 * shade * reachDim);
+      costmapRgba[o + 2] = Math.round(32 * shade * reachDim);
     } else {
       // Emerald Green: verified safe landing site
-      costmapRgba[o] = Math.round(24 * shade);
-      costmapRgba[o + 1] = Math.round(210 * shade);
-      costmapRgba[o + 2] = Math.round(125 * shade);
+      costmapRgba[o] = Math.round(24 * shade * reachDim);
+      costmapRgba[o + 1] = Math.round(210 * shade * reachDim);
+      costmapRgba[o + 2] = Math.round(125 * shade * reachDim);
     }
     costmapRgba[o + 3] = 255;
   }
 
-  if (hasSafeCandidate) {
+  if (hasSafeCandidate && !opticalOccluded) {
     drawCrosshair(costmapRgba, width, height, bestCol, bestRow);
   }
 
@@ -604,19 +634,21 @@ export function analyzeNadirFrame(input: VisionInput): VisionOutput {
     height,
     simTime: input.simTime,
     costmapRgba,
-    safeX,
-    safeZ,
+    safeX: opticalOccluded ? input.currentTarget.x : safeX,
+    safeZ: opticalOccluded ? input.currentTarget.z : safeZ,
     bestPixelCol: bestCol,
     bestPixelRow: bestRow,
     confidence,
-    divertTriggered,
-    currentTargetSafe,
+    divertTriggered: opticalOccluded ? false : divertTriggered,
+    currentTargetSafe: opticalOccluded ? true : currentTargetSafe,
     currentTargetInView,
     safePixelCount,
     hazardPixelCount,
     marginalPixelCount,
     erosionRadiusPx,
     metersPerPixel,
+    reachability,
+    opticalOccluded,
   };
 }
 

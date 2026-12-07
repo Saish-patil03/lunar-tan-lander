@@ -21,6 +21,7 @@ export interface NadirSensorFrame {
   /** Top-down row-major 128x128 surface elevation reconstructed from LiDAR range (meters) */
   elevationPatch: Float32Array;
   centerRangeM: number;
+  dustFactor: number;
 }
 
 const TAN_HALF_FOV = Math.tan(((NADIR_FOV_DEG * 0.5) * Math.PI) / 180);
@@ -220,6 +221,63 @@ export function captureSyntheticLidarPatch(
 }
 
 /**
+ * Applies turbulent backlit regolith dust blowback over the optical nadir buffer below ~30 m AGL,
+ * softening sharp boulder/crater contrast so optical TRN falls back cleanly to locked inertial hold.
+ */
+function applyPlumeDustOcclusion(
+  rgba: Uint8Array,
+  width: number,
+  height: number,
+  dustFactor: number,
+  simTime: number,
+): void {
+  if (dustFactor <= 0.02) return;
+  const copy = new Uint8Array(rgba);
+  const strength = Math.min(0.92, dustFactor);
+  const cx = (width - 1) * 0.5;
+  const cy = (height - 1) * 0.5;
+
+  for (let row = 0; row < height; row++) {
+    const dy = (row - cy) / height;
+    const rowOff = row * width;
+    for (let col = 0; col < width; col++) {
+      const dx = (col - cx) / width;
+      const r = Math.hypot(dx, dy);
+      const ang = Math.atan2(dy, dx);
+      // Radial turbulent ejecta streaks + swirling central haze
+      const streak =
+        0.5 +
+        0.5 *
+          Math.sin(ang * 9.0 + simTime * 7.5 + r * 14.0) *
+          Math.cos(ang * 5.0 - simTime * 5.2 + r * 8.0);
+      const plumeMask = Math.min(1, 0.58 + (1 - Math.min(1, r * 1.45)) * 0.34 + streak * 0.22);
+      const blend = Math.min(0.93, strength * plumeMask);
+      const dustLum = 148 + streak * 36;
+
+      // Separable neighborhood soften to degrade high-frequency rock edges
+      const xm = col > 0 ? col - 1 : 0;
+      const xp = col + 1 < width ? col + 1 : width - 1;
+      const ym = row > 0 ? row - 1 : 0;
+      const yp = row + 1 < height ? row + 1 : height - 1;
+      const oC = (rowOff + col) * 4;
+      const oL = (rowOff + xm) * 4;
+      const oR = (rowOff + xp) * 4;
+      const oU = (ym * width + col) * 4;
+      const oD = (yp * width + col) * 4;
+
+      for (let c = 0; c < 3; c++) {
+        const blurred =
+          0.36 * copy[oC + c] +
+          0.16 * (copy[oL + c] + copy[oR + c] + copy[oU + c] + copy[oD + c]);
+        const washed = blurred * (1 - blend) + dustLum * blend;
+        rgba[oC + c] = Math.max(0, Math.min(255, Math.round(washed)));
+      }
+      rgba[oC + 3] = 255;
+    }
+  }
+}
+
+/**
  * Manages a reusable 128x128 offscreen PerspectiveCamera + WebGLRenderTarget
  * captured at <= 5 Hz to keep GPU and thermal load low.
  */
@@ -265,6 +323,7 @@ export class NadirCameraSensor {
     hiddenObjects: THREE.Object3D[] = [],
     force = false,
     noiseMultiplier = 1.0,
+    dustFactor = 0.0,
   ): NadirSensorFrame | null {
     if (!force && nowMs - this.lastCaptureMs < NADIR_CAPTURE_INTERVAL_MS) {
       return null;
@@ -319,6 +378,17 @@ export class NadirCameraSensor {
       );
     }
 
+    if (dustFactor > 0.02) {
+      applyPlumeDustOcclusion(
+        this.rgbaBuffer,
+        NADIR_RES,
+        NADIR_RES,
+        dustFactor,
+        lander.time,
+      );
+    }
+
+    const effectiveNoiseMult = noiseMultiplier * (1 + dustFactor * 2.2);
     const centerRangeM = captureSyntheticLidarPatch(
       pose.position,
       pose.quaternion,
@@ -326,7 +396,7 @@ export class NadirCameraSensor {
       this.depthBuffer,
       this.elevationBuffer,
       true,
-      noiseMultiplier,
+      effectiveNoiseMult,
     );
 
     return {
@@ -341,6 +411,7 @@ export class NadirCameraSensor {
       depthRange: this.depthBuffer,
       elevationPatch: this.elevationBuffer,
       centerRangeM,
+      dustFactor,
     };
   }
 

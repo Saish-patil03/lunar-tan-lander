@@ -16,6 +16,7 @@ export function NadirSensorPreview() {
   const altLabelRef = useRef<HTMLSpanElement>(null);
   const confidenceLabelRef = useRef<HTMLSpanElement>(null);
   const scaleLabelRef = useRef<HTMLSpanElement>(null);
+  const dustOverlayRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
     const rawCtx = rawCanvasRef.current?.getContext('2d');
@@ -63,10 +64,55 @@ export function NadirSensorPreview() {
       costmapImageData.data.set(res.costmapRgba);
       costmapCtx.putImageData(costmapImageData, 0, 0);
 
-      // Overlay red X for original unsafe target (0, 0) when inside camera FOV
+      // Overlay projected Real-Time Reachability Ellipse contour and unsafe target X onto 128x128 costmap
       const buf = simTransientRef.current;
       const latestFrame = buf.latestNadirFrame;
       if (latestFrame) {
+        const env = res.reachability;
+        const cosH = Math.cos(env.headingRad);
+        const sinH = Math.sin(env.headingRad);
+        const STEPS = 40;
+        costmapCtx.save();
+        costmapCtx.strokeStyle = !env.feasible
+          ? '#fb7185'
+          : env.availDivertDv < 45
+            ? '#f59e0b'
+            : '#22d3ee';
+        costmapCtx.lineWidth = 1.4;
+        costmapCtx.setLineDash([3, 2]);
+        costmapCtx.beginPath();
+        let started = false;
+        for (let s = 0; s <= STEPS; s++) {
+          const theta = (s / STEPS) * Math.PI * 2;
+          const lx = Math.cos(theta) * env.semiMajorM;
+          const lz = Math.sin(theta) * env.semiMinorM;
+          const wx = env.centerX + lx * cosH - lz * sinH;
+          const wz = env.centerZ + lx * sinH + lz * cosH;
+          const wy = buf.terrain.getElevation(wx, wz);
+          const px = projectWorldPointToNadirPixel(
+            wx,
+            wy,
+            wz,
+            latestFrame.cameraPos,
+            latestFrame.cameraQuat,
+            NADIR_RES,
+            NADIR_RES,
+            latestFrame.fovDeg,
+          );
+          if (px) {
+            if (!started) {
+              costmapCtx.moveTo(px.col, px.row);
+              started = true;
+            } else {
+              costmapCtx.lineTo(px.col, px.row);
+            }
+          } else {
+            started = false;
+          }
+        }
+        costmapCtx.stroke();
+        costmapCtx.restore();
+
         const origY = buf.terrain.getElevation(buf.gnc.originalTarget.x, buf.gnc.originalTarget.z);
         const origPx = projectWorldPointToNadirPixel(
           buf.gnc.originalTarget.x,
@@ -90,12 +136,19 @@ export function NadirSensorPreview() {
         }
       }
 
+      if (dustOverlayRef.current) {
+        dustOverlayRef.current.style.display = res.opticalOccluded ? 'inline-block' : 'none';
+      }
+
       if (confidenceLabelRef.current) {
-        confidenceLabelRef.current.textContent =
-          res.confidence > 0 ? `CONF ${res.confidence}%` : 'SCANNING';
+        confidenceLabelRef.current.textContent = res.opticalOccluded
+          ? 'INERTIAL HOLD'
+          : res.confidence > 0
+            ? `CONF ${res.confidence}%`
+            : 'SCANNING';
       }
       if (scaleLabelRef.current) {
-        scaleLabelRef.current.textContent = `${res.metersPerPixel.toFixed(2)} m/px · r=${res.erosionRadiusPx}px`;
+        scaleLabelRef.current.textContent = `${res.metersPerPixel.toFixed(2)} m/px · R=${Math.round(res.reachability.maxReachM)}m`;
       }
     };
 
@@ -136,6 +189,13 @@ export function NadirSensorPreview() {
             />
             <span className="pointer-events-none absolute top-1 left-1.5 rounded bg-slate-950/75 px-1 py-0.5 text-[9px] font-mono text-sky-300">
               NADIR CAM
+            </span>
+            <span
+              ref={dustOverlayRef}
+              style={{ display: 'none' }}
+              className="pointer-events-none absolute bottom-1 left-1.5 rounded border border-amber-500/50 bg-amber-950/85 px-1.5 py-0.5 text-[9px] font-mono text-amber-200"
+            >
+              DUST OCCLUDED
             </span>
           </div>
           <span className="text-[10px] font-mono text-slate-400 text-center">

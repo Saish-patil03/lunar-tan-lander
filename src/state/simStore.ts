@@ -7,12 +7,18 @@ import {
   stepPhysics,
 } from '../sim/physics';
 import {
+  GncControlMode,
   GncPhase,
   GncState,
+  ManualFlightCommand,
+  TerminalHoverStatus,
+  applyImuDriftMeasurement,
   createInitialGncState,
   integrateVisionDecision,
   retargetLandingZone,
+  setGncControlMode,
   stepGnc,
+  triggerAbortToOrbit,
 } from '../sim/gnc';
 import {
   LunarTerrainData,
@@ -46,11 +52,24 @@ export interface FaultInjectionState {
   thrustLoss20: boolean;
   highSensorNoise: boolean;
   surpriseBoulderSpawned: boolean;
+  plumeDustOcclusion: boolean;
+  imuDrift: boolean;
 }
 
 export interface TelemetrySnapshot {
   time: number;
   phase: GncPhase;
+  controlMode: GncControlMode;
+  manualCommand: ManualFlightCommand;
+  terminalHoverStatus: TerminalHoverStatus;
+  atoTriggered: boolean;
+  atoReason: string | null;
+  atoOrbitAchieved: boolean;
+  autoAtoEnabled: boolean;
+  atoRecommendedReason: string | null;
+  imuDriftErrorDeg: number;
+  dustOccluded: boolean;
+  reachabilityRadiusM: number;
   altitude: number;
   agl: number;
   x: number;
@@ -103,6 +122,7 @@ export interface SimTransientBuffer {
   lunarPhaseDeg: number;
   phaseOrbiting: boolean;
   faults: FaultInjectionState;
+  imuDriftStartTime: number | null;
   forceSensorRefresh: boolean;
   history: TelemetrySample[];
   latestNadirFrame: NadirSensorFrame | null;
@@ -148,6 +168,17 @@ function buildTelemetrySnapshot(
   return {
     time: lander.time,
     phase: gnc.phase,
+    controlMode: gnc.controlMode,
+    manualCommand: { ...gnc.manualCommand },
+    terminalHoverStatus: gnc.terminalHoverStatus,
+    atoTriggered: gnc.atoTriggered,
+    atoReason: gnc.atoReason,
+    atoOrbitAchieved: gnc.atoOrbitAchieved,
+    autoAtoEnabled: gnc.autoAtoEnabled,
+    atoRecommendedReason: gnc.atoRecommendedReason,
+    imuDriftErrorDeg: gnc.imuDriftErrorDeg,
+    dustOccluded: gnc.dustOccluded,
+    reachabilityRadiusM: gnc.reachability.maxReachM,
     altitude: Math.max(0, lander.position.y - gnc.target.groundY),
     agl,
     x: lander.position.x,
@@ -190,6 +221,17 @@ function buildTelemetrySnapshot(
   };
 }
 
+function snapshotFromBuf(buf: SimTransientBuffer): TelemetrySnapshot {
+  return buildTelemetrySnapshot(
+    buf.lander,
+    buf.gnc,
+    buf.terrain,
+    buf.latestNadirFrame,
+    buf.latestVisionResult,
+    buf.history,
+  );
+}
+
 function createFreshTransient(
   terrain?: LunarTerrainData,
   prev?: SimTransientBuffer,
@@ -224,7 +266,10 @@ function createFreshTransient(
       thrustLoss20: false,
       highSensorNoise: false,
       surpriseBoulderSpawned: false,
+      plumeDustOcclusion: false,
+      imuDrift: false,
     },
+    imuDriftStartTime: null,
     forceSensorRefresh: true,
     history: [makeTelemetrySample(lander, agl)],
     latestNadirFrame: null,
@@ -318,6 +363,10 @@ export interface SimStore {
   toggleSimSpeed: () => void;
   toggleAutonomy: () => void;
   setAutonomyEnabled: (enabled: boolean) => void;
+  toggleControlMode: () => void;
+  setManualCommand: (patch: Partial<ManualFlightCommand>) => void;
+  triggerAtoEscape: (reason?: string) => void;
+  toggleAutoAto: () => void;
   setCameraMode: (mode: CameraViewMode) => void;
   toggleLightingMode: () => void;
   setLunarPhaseDeg: (deg: number) => void;
@@ -331,6 +380,8 @@ export interface SimStore {
   spawnSurpriseBoulderAtTarget: () => void;
   toggleThrustLoss20: () => void;
   toggleHighSensorNoise: () => void;
+  togglePlumeDustOcclusion: () => void;
+  toggleImuDrift: () => void;
   runMonteCarloVerification: () => void;
   closeMcModal: () => void;
   openMcModal: () => void;
@@ -407,6 +458,69 @@ export const useSimStore = create<SimStore>((set, get) => ({
         buf.latestVisionResult,
         buf.history,
       ),
+    });
+  },
+
+  toggleControlMode: () => {
+    const buf = simTransientRef.current;
+    if (buf.lander.landed || buf.gnc.phase === 'ABORT') return;
+    const nextMode: 'auto' | 'manual' = buf.gnc.controlMode === 'manual' ? 'auto' : 'manual';
+    buf.gnc = setGncControlMode(
+      buf.gnc,
+      nextMode,
+      buf.lander,
+      DEFAULT_LANDER_PARAMS,
+      (x, z) => buf.terrain.getElevation(x, z),
+    );
+    set({
+      telemetry: snapshotFromBuf(buf),
+    });
+    buf.invalidateScene?.();
+  },
+
+  setManualCommand: (patch) => {
+    const buf = simTransientRef.current;
+    buf.gnc = {
+      ...buf.gnc,
+      manualCommand: {
+        pitchDeg:
+          patch.pitchDeg !== undefined
+            ? Math.max(-35, Math.min(35, patch.pitchDeg))
+            : buf.gnc.manualCommand.pitchDeg,
+        rollDeg:
+          patch.rollDeg !== undefined
+            ? Math.max(-35, Math.min(35, patch.rollDeg))
+            : buf.gnc.manualCommand.rollDeg,
+        throttle:
+          patch.throttle !== undefined
+            ? Math.max(DEFAULT_LANDER_PARAMS.minThrottle, Math.min(1, patch.throttle))
+            : buf.gnc.manualCommand.throttle,
+      },
+    };
+    set({
+      telemetry: snapshotFromBuf(buf),
+    });
+  },
+
+  triggerAtoEscape: (reason = 'MANUAL FLIGHT DIRECTOR ATO') => {
+    const buf = simTransientRef.current;
+    if (buf.lander.landed || buf.gnc.phase === 'ABORT') return;
+    buf.gnc = triggerAbortToOrbit(buf.gnc, buf.lander.time, reason);
+    set({
+      running: true,
+      telemetry: snapshotFromBuf(buf),
+    });
+    buf.invalidateScene?.();
+  },
+
+  toggleAutoAto: () => {
+    const buf = simTransientRef.current;
+    buf.gnc = {
+      ...buf.gnc,
+      autoAtoEnabled: !buf.gnc.autoAtoEnabled,
+    };
+    set({
+      telemetry: snapshotFromBuf(buf),
     });
   },
 
@@ -601,6 +715,32 @@ export const useSimStore = create<SimStore>((set, get) => ({
     buf.invalidateScene?.();
   },
 
+  togglePlumeDustOcclusion: () => {
+    const buf = simTransientRef.current;
+    buf.faults.plumeDustOcclusion = !buf.faults.plumeDustOcclusion;
+    buf.forceSensorRefresh = true;
+    set({
+      faults: { ...buf.faults },
+      telemetry: snapshotFromBuf(buf),
+    });
+    buf.invalidateScene?.();
+  },
+
+  toggleImuDrift: () => {
+    const buf = simTransientRef.current;
+    const next = !buf.faults.imuDrift;
+    buf.faults.imuDrift = next;
+    buf.imuDriftStartTime = next ? buf.lander.time : null;
+    if (!next) {
+      buf.gnc = { ...buf.gnc, imuDriftErrorDeg: 0 };
+    }
+    set({
+      faults: { ...buf.faults },
+      telemetry: snapshotFromBuf(buf),
+    });
+    buf.invalidateScene?.();
+  },
+
   runMonteCarloVerification: () => {
     if (get().mcRunning) return;
     set({
@@ -670,7 +810,32 @@ export const useSimStore = create<SimStore>((set, get) => ({
     const thrustMultiplier = buf.faults.thrustLoss20 ? 0.8 : 1.0;
 
     while (buf.accumulator >= PHYSICS_DT && !buf.lander.landed) {
-      const stepOut = stepGnc(buf.lander, buf.gnc, DEFAULT_LANDER_PARAMS);
+      const localAgl = Math.max(
+        0,
+        buf.lander.position.y - buf.terrain.getElevation(buf.lander.position.x, buf.lander.position.z),
+      );
+      const dustNow =
+        buf.faults.plumeDustOcclusion && buf.lander.engineOn && localAgl < 30;
+
+      let gncLanderInput = buf.lander;
+      let imuBiasDeg = 0;
+      if (buf.faults.imuDrift) {
+        const startT = buf.imuDriftStartTime ?? buf.lander.time;
+        buf.imuDriftStartTime = startT;
+        const elapsed = Math.max(0, buf.lander.time - startT);
+        const visionAided = buf.gnc.vision.autonomyEnabled && !dustNow && localAgl > 12;
+        const imuResult = applyImuDriftMeasurement(buf.lander, elapsed, visionAided);
+        gncLanderInput = imuResult.measuredLander;
+        imuBiasDeg = imuResult.biasDeg;
+      }
+
+      const stepOut = stepGnc(
+        gncLanderInput,
+        buf.gnc,
+        DEFAULT_LANDER_PARAMS,
+        undefined,
+        { imuDriftErrorDeg: imuBiasDeg, dustOccluded: dustNow },
+      );
       buf.gnc = stepOut.gncState;
       buf.lander = stepPhysics(
         buf.lander,

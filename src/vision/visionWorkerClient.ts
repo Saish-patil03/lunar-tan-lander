@@ -81,6 +81,7 @@ export class VisionWorkerClient {
       currentTarget: { ...currentTarget },
       originalTarget: { ...originalTarget },
       deltaVRemaining,
+      dustFactor: frame.dustFactor,
     };
 
     if (this.worker) {

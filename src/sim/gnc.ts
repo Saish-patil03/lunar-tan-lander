@@ -7,7 +7,11 @@ import {
   RAD_TO_DEG,
   Vec3,
   clamp,
+  clampUpVectorToTilt,
   computeRemainingDeltaV,
+  eulerYXZToQuat,
+  multiplyQuat,
+  normalizeQuat,
 } from './physics';
 
 export type GncPhase =
@@ -15,8 +19,39 @@ export type GncPhase =
   | 'HAZARD_DETECTION'
   | 'DIVERT_APPROACH'
   | 'TERMINAL_DESCENT'
+  | 'MANUAL'
+  | 'ATO'
   | 'LANDED'
   | 'ABORT';
+
+export type GncControlMode = 'auto' | 'manual' | 'ato';
+
+export type TerminalHoverStatus =
+  | 'PENDING'
+  | 'HOVER_CHECKING'
+  | 'RETARGETING'
+  | 'VERIFIED'
+  | 'INERTIAL_HOLD';
+
+export interface ManualFlightCommand {
+  /** Forward/aft pitch command (-35 to +35 deg along -X/+X axis) */
+  pitchDeg: number;
+  /** Lateral roll command (-35 to +35 deg along -Z/+Z axis) */
+  rollDeg: number;
+  /** Normalized throttle command (0.20 to 1.0) */
+  throttle: number;
+}
+
+export interface ReachabilityEnvelope {
+  centerX: number;
+  centerZ: number;
+  semiMajorM: number;
+  semiMinorM: number;
+  headingRad: number;
+  maxReachM: number;
+  availDivertDv: number;
+  feasible: boolean;
+}
 
 export interface GncTarget {
   x: number;
@@ -65,6 +100,8 @@ export interface GncVisionState {
 
 export interface GncState {
   phase: GncPhase;
+  controlMode: GncControlMode;
+  manualCommand: ManualFlightCommand;
   target: { x: number; z: number; groundY: number };
   originalTarget: { x: number; z: number };
   divertCount: number;
@@ -76,6 +113,20 @@ export interface GncState {
   commandedTiltDeg: number;
   commandedThrottle: number;
   vyIntegral: number;
+  terminalHoverStatus: TerminalHoverStatus;
+  terminalHoverStartTime: number | null;
+  terminalHoverHazardStreak: number;
+  terminalHoverClearanceOk: boolean;
+  noSafeSiteStreak: number;
+  atoTriggered: boolean;
+  atoReason: string | null;
+  atoStartTime: number | null;
+  atoOrbitAchieved: boolean;
+  autoAtoEnabled: boolean;
+  atoRecommendedReason: string | null;
+  imuDriftErrorDeg: number;
+  dustOccluded: boolean;
+  reachability: ReachabilityEnvelope;
   vision: GncVisionState;
 }
 
@@ -86,11 +137,123 @@ export interface VisionTargetDecision {
   divertTriggered: boolean;
   currentTargetSafe: boolean;
   currentTargetInView?: boolean;
+  safePixelCount?: number;
+  opticalOccluded?: boolean;
+}
+
+export interface GncStepOptions {
+  imuDriftErrorDeg?: number;
+  dustOccluded?: boolean;
 }
 
 export interface GncStepResult {
   control: PhysicsControl;
   gncState: GncState;
+}
+
+/**
+ * Computes the physical elliptical divert reachability envelope from remaining propellant,
+ * vertical descent ΔV reserve, altitude, and horizontal momentum.
+ */
+export function computeReachabilityEnvelope(
+  landerPos: { x: number; z: number },
+  landerVel: Vec3,
+  altitude: number,
+  deltaVRemaining: number,
+  currentTarget: { x: number; z: number },
+  params: LanderParams = DEFAULT_LANDER_PARAMS,
+): ReachabilityEnvelope {
+  const altAgl = Math.max(5, altitude);
+  const estTimeRemaining = altAgl / Math.max(2.0, Math.abs(landerVel.y) + 1.5) + 10;
+  const verticalDvReserve = params.lunarGravity * estTimeRemaining + Math.abs(landerVel.y) + 10;
+  const availDivertDv = Math.max(0, deltaVRemaining - verticalDvReserve);
+  const baseReachM = Math.max(12, Math.min(140, availDivertDv * 1.8));
+  const altReachM =
+    altAgl > 250 ? Math.max(baseReachM, altAgl * 1.25) : Math.max(20, altAgl * 0.72);
+  const maxReachM = Math.min(baseReachM, altReachM);
+
+  const horizSpeed = Math.hypot(landerVel.x, landerVel.z);
+  const headingRad = horizSpeed > 0.4 ? Math.atan2(landerVel.z, landerVel.x) : 0;
+  const velStretch = clamp(horizSpeed / 36, 0, 0.35);
+  const semiMajorM = maxReachM * (1 + velStretch * 0.55);
+  const semiMinorM = maxReachM * (1 - velStretch * 0.25);
+
+  const leadTime = clamp(estTimeRemaining * 0.2, 0, 6);
+  const projectedX = landerPos.x + landerVel.x * leadTime;
+  const projectedZ = landerPos.z + landerVel.z * leadTime;
+  const targetWeight = clamp(1 - horizSpeed / 22, 0.45, 1.0);
+  const centerX = currentTarget.x * targetWeight + projectedX * (1 - targetWeight);
+  const centerZ = currentTarget.z * targetWeight + projectedZ * (1 - targetWeight);
+
+  return {
+    centerX,
+    centerZ,
+    semiMajorM,
+    semiMinorM,
+    headingRad,
+    maxReachM,
+    availDivertDv,
+    feasible: deltaVRemaining >= verticalDvReserve + horizSpeed * 0.8,
+  };
+}
+
+/**
+ * Returns normalized squared ellipse distance (<= 1.0 means inside reachable divert footprint).
+ */
+export function evaluateReachabilityNormalizedSq(
+  wx: number,
+  wz: number,
+  env: ReachabilityEnvelope,
+): number {
+  const dx = wx - env.centerX;
+  const dz = wz - env.centerZ;
+  const cos = Math.cos(env.headingRad);
+  const sin = Math.sin(env.headingRad);
+  const localX = dx * cos + dz * sin;
+  const localZ = -dx * sin + dz * cos;
+  const rx = Math.max(1, env.semiMajorM);
+  const rz = Math.max(1, env.semiMinorM);
+  return (localX * localX) / (rx * rx) + (localZ * localZ) / (rz * rz);
+}
+
+/**
+ * Generates an IMU-drifted state estimate for closed-loop GNC stress testing while leaving
+ * ground-truth physics state unmodified. Optical TRN constrains unbounded bias when visible.
+ */
+export function applyImuDriftMeasurement(
+  lander: LanderState,
+  faultElapsedSec: number,
+  visionAided: boolean,
+): { measuredLander: LanderState; biasDeg: number } {
+  const ramp = clamp(faultElapsedSec / 8.0, 0, 1);
+  const maxBiasDeg = visionAided ? 1.5 : 3.1;
+  const oscPitch = 0.85 + 0.15 * Math.sin(faultElapsedSec * 0.75);
+  const oscRoll = 0.82 + 0.18 * Math.cos(faultElapsedSec * 0.55);
+  const pitchBiasDeg = maxBiasDeg * ramp * oscPitch;
+  const rollBiasDeg = maxBiasDeg * 0.65 * ramp * oscRoll;
+
+  const driftQuat = eulerYXZToQuat({
+    pitch: pitchBiasDeg * DEG_TO_RAD,
+    roll: rollBiasDeg * DEG_TO_RAD,
+    yaw: 0,
+  });
+  const measuredQuat = normalizeQuat(multiplyQuat(lander.quaternion, driftQuat));
+
+  const velDriftMag = (visionAided ? 0.16 : 0.42) * ramp;
+  const measuredLander: LanderState = {
+    ...lander,
+    quaternion: measuredQuat,
+    velocity: {
+      x: lander.velocity.x + velDriftMag * Math.cos(faultElapsedSec * 0.4),
+      y: lander.velocity.y,
+      z: lander.velocity.z + velDriftMag * 0.75 * Math.sin(faultElapsedSec * 0.5),
+    },
+  };
+
+  return {
+    measuredLander,
+    biasDeg: Math.hypot(pitchBiasDeg, rollBiasDeg),
+  };
 }
 
 export function createInitialGncState(
@@ -101,9 +264,23 @@ export function createInitialGncState(
 ): GncState {
   const groundY = initialTarget.groundY ?? 0;
   const dvRem = computeRemainingDeltaV(fuel, params);
+  const reachability = computeReachabilityEnvelope(
+    { x: 280, z: 0 },
+    { x: -45, y: -15, z: 0 },
+    600,
+    dvRem,
+    initialTarget,
+    params,
+  );
 
   return {
     phase: 'BRAKING',
+    controlMode: 'auto',
+    manualCommand: {
+      pitchDeg: 0,
+      rollDeg: 0,
+      throttle: 0.32,
+    },
     target: { x: initialTarget.x, z: initialTarget.z, groundY },
     originalTarget: { x: initialTarget.x, z: initialTarget.z },
     divertCount: 0,
@@ -115,6 +292,20 @@ export function createInitialGncState(
     commandedTiltDeg: 0,
     commandedThrottle: 0,
     vyIntegral: 0,
+    terminalHoverStatus: 'PENDING',
+    terminalHoverStartTime: null,
+    terminalHoverHazardStreak: 0,
+    terminalHoverClearanceOk: true,
+    noSafeSiteStreak: 0,
+    atoTriggered: false,
+    atoReason: null,
+    atoStartTime: null,
+    atoOrbitAchieved: false,
+    autoAtoEnabled: true,
+    atoRecommendedReason: null,
+    imuDriftErrorDeg: 0,
+    dustOccluded: false,
+    reachability,
     vision: {
       autonomyEnabled,
       targetLocked: false,
@@ -125,6 +316,88 @@ export function createInitialGncState(
       clusterRadiusM: 14,
       lastConfidence: 0,
     },
+  };
+}
+
+/**
+ * Transitions the lander immediately into an automated Abort-to-Orbit (ATO) ascent escape burn.
+ */
+export function triggerAbortToOrbit(
+  gncState: GncState,
+  landerTime: number,
+  reason = 'MANUAL FLIGHT DIRECTOR ATO',
+): GncState {
+  if (gncState.phase === 'LANDED' || gncState.phase === 'ABORT') {
+    return gncState;
+  }
+  return {
+    ...gncState,
+    phase: 'ATO',
+    controlMode: 'ato',
+    atoTriggered: true,
+    atoReason: reason,
+    atoStartTime: gncState.atoStartTime ?? landerTime,
+    atoRecommendedReason: null,
+    terminalHoverStatus: 'INERTIAL_HOLD',
+    vision: {
+      ...gncState.vision,
+      targetLocked: true,
+    },
+  };
+}
+
+/**
+ * Switches between closed-loop AUTO guidance and MANUAL attitude/throttle override.
+ */
+export function setGncControlMode(
+  gncState: GncState,
+  mode: 'auto' | 'manual',
+  lander: LanderState,
+  params: LanderParams = DEFAULT_LANDER_PARAMS,
+  getGroundHeight?: (x: number, z: number) => number,
+): GncState {
+  if (gncState.phase === 'LANDED' || gncState.phase === 'ABORT') {
+    return gncState;
+  }
+
+  if (mode === 'manual') {
+    const hoverThrottle = clamp(
+      (lander.mass * params.lunarGravity) / params.maxThrust,
+      params.minThrottle,
+      1,
+    );
+    return {
+      ...gncState,
+      phase: 'MANUAL',
+      controlMode: 'manual',
+      manualCommand: {
+        pitchDeg: 0,
+        rollDeg: 0,
+        throttle: hoverThrottle,
+      },
+    };
+  }
+
+  const agl = getGroundHeight
+    ? Math.max(0, lander.position.y - getGroundHeight(lander.position.x, lander.position.z))
+    : Math.max(0, lander.position.y - gncState.target.groundY);
+  const resumedPhase: GncPhase =
+    agl > 250
+      ? 'BRAKING'
+      : agl > 70
+        ? 'HAZARD_DETECTION'
+        : agl > 30
+          ? 'DIVERT_APPROACH'
+          : 'TERMINAL_DESCENT';
+
+  return {
+    ...gncState,
+    phase: resumedPhase,
+    controlMode: 'auto',
+    atoTriggered: false,
+    atoOrbitAchieved: false,
+    atoStartTime: null,
+    atoReason: null,
   };
 }
 
@@ -140,10 +413,122 @@ export function integrateVisionDecision(
 ): GncState {
   const agl = Math.max(0, lander.position.y - getGroundHeight(lander.position.x, lander.position.z));
   const shouldLock = gncState.vision.targetLocked || agl <= gncState.vision.lockAltitudeM;
+  const occluded = Boolean(decision.opticalOccluded);
+
+  if (gncState.controlMode !== 'auto' || lander.landed) {
+    return {
+      ...gncState,
+      dustOccluded: occluded,
+      vision: {
+        ...gncState.vision,
+        lastConfidence: decision.confidence,
+      },
+    };
+  }
+
+  // Plume blowback below 30m degrades optical contrast: hold pre-verified inertial target
+  if (occluded) {
+    return {
+      ...gncState,
+      dustOccluded: true,
+      terminalHoverStatus:
+        gncState.terminalHoverStatus === 'HOVER_CHECKING'
+          ? 'INERTIAL_HOLD'
+          : gncState.terminalHoverStatus,
+      vision: {
+        ...gncState.vision,
+        targetLocked: true,
+        candidateTarget: null,
+        confirmCount: 0,
+        lastConfidence: decision.confidence,
+      },
+    };
+  }
+
+  // 15 m Terminal Hover Footpad Re-Verification Check (temporary close-range unlock inside <= 20 m)
+  if (
+    gncState.vision.autonomyEnabled &&
+    gncState.phase === 'TERMINAL_DESCENT' &&
+    gncState.terminalHoverStatus === 'HOVER_CHECKING' &&
+    agl <= 20
+  ) {
+    if (decision.currentTargetSafe) {
+      return {
+        ...gncState,
+        dustOccluded: false,
+        terminalHoverHazardStreak: 0,
+        terminalHoverClearanceOk: true,
+        vision: {
+          ...gncState.vision,
+          lastConfidence: decision.confidence,
+        },
+      };
+    }
+
+    const nextHazardStreak = gncState.terminalHoverHazardStreak + 1;
+    const shiftFromCurrent = Math.hypot(
+      decision.safeX - gncState.target.x,
+      decision.safeZ - gncState.target.z,
+    );
+
+    if (
+      nextHazardStreak >= 2 &&
+      decision.divertTriggered &&
+      decision.confidence >= 40 &&
+      shiftFromCurrent <= 24
+    ) {
+      const retargeted = retargetLandingZone(gncState, {
+        x: decision.safeX,
+        z: decision.safeZ,
+        groundY: getGroundHeight(decision.safeX, decision.safeZ),
+      });
+      return {
+        ...retargeted,
+        dustOccluded: false,
+        terminalHoverStatus: 'RETARGETING',
+        terminalHoverStartTime: lander.time,
+        terminalHoverHazardStreak: 0,
+        terminalHoverClearanceOk: false,
+        vision: {
+          ...retargeted.vision,
+          targetLocked: true,
+          lastConfidence: decision.confidence,
+        },
+      };
+    }
+
+    if (nextHazardStreak >= 4 && (decision.safePixelCount ?? 0) === 0) {
+      const reason = '15M HOVER FOOTPAD TRAP — UNRECOVERABLE';
+      if (gncState.autoAtoEnabled && agl > 8 && lander.fuel > 15) {
+        return triggerAbortToOrbit(
+          { ...gncState, dustOccluded: false },
+          lander.time,
+          reason,
+        );
+      }
+      return {
+        ...gncState,
+        dustOccluded: false,
+        atoRecommendedReason: reason,
+        terminalHoverHazardStreak: nextHazardStreak,
+        terminalHoverClearanceOk: false,
+        vision: { ...gncState.vision, lastConfidence: decision.confidence },
+      };
+    }
+
+    return {
+      ...gncState,
+      dustOccluded: false,
+      terminalHoverHazardStreak: nextHazardStreak,
+      terminalHoverClearanceOk: false,
+      vision: { ...gncState.vision, lastConfidence: decision.confidence },
+    };
+  }
 
   if (shouldLock) {
     return {
       ...gncState,
+      dustOccluded: false,
       vision: {
         ...gncState.vision,
         targetLocked: true,
@@ -152,13 +537,35 @@ export function integrateVisionDecision(
     };
   }
 
-  if (!gncState.vision.autonomyEnabled || lander.landed) {
+  if (!gncState.vision.autonomyEnabled) {
     return {
       ...gncState,
+      dustOccluded: false,
       vision: {
         ...gncState.vision,
         lastConfidence: decision.confidence,
       },
+    };
+  }
+
+  // Track sustained unrecoverable hazard state (0 safe landing pixels across active scan)
+  const inScanBand =
+    (gncState.phase === 'HAZARD_DETECTION' || gncState.phase === 'DIVERT_APPROACH') &&
+    agl <= 130 &&
+    agl >= 45;
+  const zeroSafePixels = decision.safePixelCount === 0 || decision.confidence === 0;
+  const nextNoSafeStreak = inScanBand && zeroSafePixels ? gncState.noSafeSiteStreak + 1 : 0;
+  if (nextNoSafeStreak >= 5) {
+    const reason = 'UNRECOVERABLE TERRAIN HAZARD — NO SAFE SITE';
+    if (gncState.autoAtoEnabled && lander.fuel > 15) {
+      return triggerAbortToOrbit({ ...gncState, dustOccluded: false }, lander.time, reason);
+    }
+    return {
+      ...gncState,
+      dustOccluded: false,
+      noSafeSiteStreak: nextNoSafeStreak,
+      atoRecommendedReason: reason,
+      vision: { ...gncState.vision, lastConfidence: decision.confidence },
     };
   }
 
@@ -168,6 +575,8 @@ export function integrateVisionDecision(
   if (!activeVisionPhase || !decision.divertTriggered || decision.confidence < 30) {
     return {
       ...gncState,
+      dustOccluded: false,
+      noSafeSiteStreak: nextNoSafeStreak,
       vision: {
         ...gncState.vision,
         candidateTarget: decision.currentTargetSafe ? null : gncState.vision.candidateTarget,
@@ -185,6 +594,8 @@ export function integrateVisionDecision(
   ) {
     return {
       ...gncState,
+      dustOccluded: false,
+      noSafeSiteStreak: 0,
       vision: {
         ...gncState.vision,
         candidateTarget: null,
@@ -202,6 +613,8 @@ export function integrateVisionDecision(
   if (decision.currentTargetSafe && shiftFromActive < 8.0) {
     return {
       ...gncState,
+      dustOccluded: false,
+      noSafeSiteStreak: 0,
       vision: {
         ...gncState.vision,
         candidateTarget: null,
@@ -221,6 +634,8 @@ export function integrateVisionDecision(
 
   const updatedState: GncState = {
     ...gncState,
+    dustOccluded: false,
+    noSafeSiteStreak: 0,
     vision: {
       ...gncState.vision,
       candidateTarget: { x: decision.safeX, z: decision.safeZ },
@@ -361,8 +776,20 @@ export function stepGnc(
   prevGnc: GncState,
   params: LanderParams = DEFAULT_LANDER_PARAMS,
   config: GncConfig = DEFAULT_GNC_CONFIG,
+  options?: GncStepOptions,
 ): GncStepResult {
   const dvRemaining = computeRemainingDeltaV(lander.fuel, params);
+  const alt = lander.position.y - prevGnc.target.groundY;
+  const reachability = computeReachabilityEnvelope(
+    lander.position,
+    lander.velocity,
+    Math.max(0, alt),
+    dvRemaining,
+    prevGnc.target,
+    params,
+  );
+  const imuDriftErrorDeg = options?.imuDriftErrorDeg ?? prevGnc.imuDriftErrorDeg;
+  const dustOccluded = options?.dustOccluded ?? prevGnc.dustOccluded;
 
   if (lander.landed) {
     return {
@@ -379,6 +806,9 @@ export function stepGnc(
         estimatedDeltaVRequired: 0,
         commandedTiltDeg: 0,
         commandedThrottle: 0,
+        imuDriftErrorDeg,
+        dustOccluded,
+        reachability,
       },
     };
   }
@@ -398,11 +828,13 @@ export function stepGnc(
         divertFeasible: false,
         commandedTiltDeg: 0,
         commandedThrottle: 0,
+        imuDriftErrorDeg,
+        dustOccluded,
+        reachability,
       },
     };
   }
 
-  const alt = lander.position.y - prevGnc.target.groundY;
   const ex = prevGnc.target.x - lander.position.x;
   const ez = prevGnc.target.z - lander.position.z;
   const horizDist = Math.hypot(ex, ez);
@@ -420,6 +852,111 @@ export function stepGnc(
     config.landingDeltaVBufferMs;
   const divertDeltaVBudget = Math.max(0, dvRemaining - verticalLandingReserve);
   const divertFeasible = dvRemaining >= verticalLandingReserve + horizSpeed;
+
+  // Check Automated Abort-to-Orbit (ATO) ascent escape mode
+  if (prevGnc.controlMode === 'ato') {
+    const atoStart = prevGnc.atoStartTime ?? lander.time;
+    const elapsed = Math.max(0, lander.time - atoStart);
+    const escDirX = horizSpeed > 1.5 ? lander.velocity.x / horizSpeed : lander.position.x >= 0 ? -1 : 1;
+    const escDirZ = horizSpeed > 1.5 ? lander.velocity.z / horizSpeed : 0;
+
+    let tiltDegCmd = 0;
+    if (elapsed >= 4.0 && lander.velocity.y >= 12 && alt >= 85) {
+      tiltDegCmd = clamp((lander.velocity.y - 10) * 2.2, 6, params.maxTiltCommandDeg);
+    } else if (lander.velocity.y > 4) {
+      tiltDegCmd = clamp((lander.velocity.y - 4) * 1.1, 0, 12);
+    }
+    const tiltRad = tiltDegCmd * DEG_TO_RAD;
+    const desiredUp = clampUpVectorToTilt(
+      {
+        x: Math.sin(tiltRad) * escDirX,
+        y: Math.cos(tiltRad),
+        z: Math.sin(tiltRad) * escDirZ,
+      },
+      params.maxTiltCommandDeg,
+    );
+    const orbitAchieved =
+      prevGnc.atoOrbitAchieved || (alt >= 420 && lander.velocity.y >= 15 && horizSpeed >= 32);
+
+    return {
+      control: {
+        throttle: 1.0,
+        desiredUp,
+        desiredYaw: 0,
+        engineCutoff: false,
+      },
+      gncState: {
+        ...prevGnc,
+        phase: 'ATO',
+        atoStartTime: atoStart,
+        atoOrbitAchieved: orbitAchieved,
+        deltaVRemaining: dvRemaining,
+        estimatedDeltaVRequired: verticalLandingReserve,
+        divertDeltaVBudget,
+        divertFeasible: false,
+        commandedTiltDeg: tiltDegCmd,
+        commandedThrottle: 1.0,
+        imuDriftErrorDeg,
+        dustOccluded,
+        reachability,
+      },
+    };
+  }
+
+  // Manual Override Mode: pilot commands attitude tilt + main engine throttle directly
+  if (prevGnc.controlMode === 'manual') {
+    const pitchRad = clamp(prevGnc.manualCommand.pitchDeg, -35, 35) * DEG_TO_RAD;
+    const rollRad = clamp(prevGnc.manualCommand.rollDeg, -35, 35) * DEG_TO_RAD;
+    const desiredUp = clampUpVectorToTilt(
+      {
+        x: -Math.sin(pitchRad),
+        y: Math.max(0.2, Math.cos(pitchRad) * Math.cos(rollRad)),
+        z: Math.sin(rollRad),
+      },
+      params.maxTiltCommandDeg,
+    );
+    const manualThrottle = clamp(prevGnc.manualCommand.throttle, params.minThrottle, 1);
+    const cmdTilt =
+      Math.atan2(Math.hypot(desiredUp.x, desiredUp.z), Math.max(1e-4, desiredUp.y)) * RAD_TO_DEG;
+
+    return {
+      control: {
+        throttle: manualThrottle,
+        desiredUp,
+        desiredYaw: 0,
+        engineCutoff: false,
+      },
+      gncState: {
+        ...prevGnc,
+        phase: 'MANUAL',
+        deltaVRemaining: dvRemaining,
+        estimatedDeltaVRequired: verticalLandingReserve + horizSpeed,
+        divertDeltaVBudget,
+        divertFeasible,
+        commandedTiltDeg: cmdTilt,
+        commandedThrottle: manualThrottle,
+        imuDriftErrorDeg,
+        dustOccluded,
+        reachability,
+      },
+    };
+  }
+
+  // Fuel-critical Abort-to-Orbit protection while high enough to escape
+  const fuelCritical =
+    alt > 22 && lander.fuel > 6 && dvRemaining < verticalLandingReserve - 10;
+  if (fuelCritical) {
+    const reason = 'FUEL CRITICAL — AUTO ATO ESCAPE BURN';
+    if (prevGnc.autoAtoEnabled) {
+      return stepGnc(
+        lander,
+        triggerAbortToOrbit(prevGnc, lander.time, reason),
+        params,
+        config,
+        options,
+      );
+    }
+  }
 
   // Phase state machine transitions (monotonic forward progression)
   let phase: GncPhase = prevGnc.phase;
@@ -454,6 +991,8 @@ export function stepGnc(
   let maxTiltDeg = params.maxTiltCommandDeg;
 
   let vyIntegral = prevGnc.vyIntegral;
+  let terminalHoverStatus = prevGnc.terminalHoverStatus;
+  let terminalHoverStartTime = prevGnc.terminalHoverStartTime;
 
   if (phase === 'BRAKING') {
     maxTiltDeg = config.brakingMaxTiltDeg;
@@ -535,18 +1074,57 @@ export function stepGnc(
 
     ayCmd = 1.65 * (vyDes - lander.velocity.y);
   } else {
-    // TERMINAL_DESCENT (< 30 m): level attitude (< 2 deg), kill horizontal velocity, descend at -1.2 m/s
-    maxTiltDeg = config.terminalMaxTiltDeg;
+    // TERMINAL_DESCENT (< 30 m) with 15 m Hover Footpad Re-Verification Check
+    if (alt <= 15.8 && terminalHoverStatus === 'PENDING') {
+      terminalHoverStatus = dustOccluded ? 'INERTIAL_HOLD' : 'HOVER_CHECKING';
+      terminalHoverStartTime = lander.time;
+    }
 
-    const { vxDes, vzDes } = computeStoppingVelocity2D(ex, ez, 0.025, 0.5, 2.0);
-    axCmd = 0.9 * (vxDes - lander.velocity.x);
-    azCmd = 0.9 * (vzDes - lander.velocity.z);
+    if (terminalHoverStatus === 'HOVER_CHECKING') {
+      maxTiltDeg = config.terminalMaxTiltDeg;
+      const { vxDes, vzDes } = computeStoppingVelocity2D(ex, ez, 0.04, 0.8, 2.0);
+      axCmd = 0.9 * (vxDes - lander.velocity.x);
+      azCmd = 0.9 * (vzDes - lander.velocity.z);
 
-    const vyDes = config.terminalDescentSpeed;
-    const vyErr = vyDes - lander.velocity.y;
-    // Adaptive integral trim compensates smoothly for 20% engine thrust loss faults
-    vyIntegral = clamp(vyIntegral + vyErr * 0.018, -0.6, 1.2);
-    ayCmd = 2.2 * vyErr + 1.4 * vyIntegral;
+      const hoverElapsed = lander.time - (terminalHoverStartTime ?? lander.time);
+      const vyDes = clamp((15.0 - alt) * 0.55, -0.45, 0.45);
+      const vyErr = vyDes - lander.velocity.y;
+      vyIntegral = clamp(vyIntegral + vyErr * 0.018, -0.6, 1.2);
+      ayCmd = 2.2 * vyErr + 1.4 * vyIntegral;
+
+      if (hoverElapsed >= 1.0 && prevGnc.terminalHoverClearanceOk) {
+        terminalHoverStatus = dustOccluded ? 'INERTIAL_HOLD' : 'VERIFIED';
+      }
+    } else if (terminalHoverStatus === 'RETARGETING') {
+      // Hover sideways gently at ~15.5 m AGL to clear localized footpad boulder
+      maxTiltDeg = 7.5;
+      const { vxDes, vzDes } = computeStoppingVelocity2D(ex, ez, 0.2, 3.2, 3.5);
+      axCmd = 0.85 * (vxDes - lander.velocity.x);
+      azCmd = 0.85 * (vzDes - lander.velocity.z);
+
+      const hoverElapsed = lander.time - (terminalHoverStartTime ?? lander.time);
+      const vyDes = clamp((15.5 - alt) * 0.55, -0.35, 0.5);
+      const vyErr = vyDes - lander.velocity.y;
+      vyIntegral = clamp(vyIntegral + vyErr * 0.018, -0.6, 1.2);
+      ayCmd = 2.2 * vyErr + 1.4 * vyIntegral;
+
+      if ((horizDist <= 0.75 && horizSpeed <= 0.3) || hoverElapsed >= 7.0) {
+        terminalHoverStatus = 'VERIFIED';
+      }
+    } else {
+      // Standard final vertical terminal descent (< 2 deg tilt, -1.2 m/s sink)
+      maxTiltDeg = config.terminalMaxTiltDeg;
+
+      const { vxDes, vzDes } = computeStoppingVelocity2D(ex, ez, 0.025, 0.5, 2.0);
+      axCmd = 0.9 * (vxDes - lander.velocity.x);
+      azCmd = 0.9 * (vzDes - lander.velocity.z);
+
+      const vyDes = config.terminalDescentSpeed;
+      const vyErr = vyDes - lander.velocity.y;
+      // Adaptive integral trim compensates smoothly for 20% engine thrust loss faults
+      vyIntegral = clamp(vyIntegral + vyErr * 0.018, -0.6, 1.2);
+      ayCmd = 2.2 * vyErr + 1.4 * vyIntegral;
+    }
   }
 
   const resolved = resolveDesiredControlFromAccel(
@@ -573,6 +1151,14 @@ export function stepGnc(
       commandedTiltDeg: resolved.tiltDeg,
       commandedThrottle: resolved.throttle,
       vyIntegral,
+      terminalHoverStatus,
+      terminalHoverStartTime,
+      atoRecommendedReason: fuelCritical
+        ? 'FUEL CRITICAL — TRIGGER ATO'
+        : prevGnc.atoRecommendedReason,
+      imuDriftErrorDeg,
+      dustOccluded,
+      reachability,
       vision: {
         ...prevGnc.vision,
         targetLocked,
