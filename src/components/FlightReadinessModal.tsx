@@ -25,39 +25,39 @@ export function FlightReadinessModal({
   const specRadiusPx = (3.0 / maxRangeM) * (plotSize * 0.44);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
-      <div className="w-full max-w-3xl rounded-2xl border border-slate-700/80 bg-slate-900 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+      <div className="w-full max-w-3xl rounded-[3px] border border-[#243144] bg-[#070b11] shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+        <div className="flex items-center justify-between border-b border-[#1b2432] bg-[#0b1018] px-4 py-3">
           <div className="flex items-center gap-2.5">
-            <Activity className="w-5 h-5 text-cyan-400" />
+            <Activity className="w-4 h-4 text-sky-400" />
             <div>
-              <h2 className="text-sm font-semibold text-slate-50">
-                Flight Readiness Report — 50-Mission Monte Carlo Verification
+              <h2 className="text-xs font-mono font-semibold uppercase tracking-[0.1em] text-slate-100">
+                FLIGHT READINESS REPORT // 50-MISSION MONTE CARLO VERIFICATION
               </h2>
-              <p className="text-[11px] text-slate-400">
-                Randomized initial states, velocities, and South Pole crater/boulder terrain seeds
+              <p className="text-[11px] font-mono text-slate-500">
+                Randomized approach kinematics &amp; South Pole crater/boulder terrain seeds
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+            className="rounded-[2px] border border-[#222d3d] bg-[#0d131d] p-1 text-slate-400 hover:text-slate-100 hover:border-slate-500"
             aria-label="Close report"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-5 overflow-y-auto flex flex-col gap-4">
+        <div className="p-4 overflow-y-auto flex flex-col gap-3.5">
           {running ? (
             <div className="py-10 flex flex-col items-center gap-3">
-              <div className="text-sm font-mono text-cyan-300">
-                Executing Monte Carlo Worker... {progress?.completed ?? 0} / {progress?.total ?? 50}
+              <div className="text-xs font-mono tracking-wider text-sky-300">
+                EXECUTING MONTE CARLO WORKER... {progress?.completed ?? 0} / {progress?.total ?? 50}
               </div>
-              <div className="h-2 w-72 overflow-hidden rounded-full bg-slate-800">
+              <div className="h-1.5 w-72 overflow-hidden bg-[#141c28] border border-[#222d3d]">
                 <div
-                  className="h-full bg-cyan-400 transition-all duration-150"
+                  className="h-full bg-sky-400 transition-all duration-150"
                   style={{
                     width: `${((progress?.completed ?? 0) / Math.max(1, progress?.total ?? 50)) * 100}%`,
                   }}
@@ -66,16 +66,15 @@ export function FlightReadinessModal({
             </div>
           ) : report ? (
             <>
-              {/* Top KPI Summary Banner */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-[2px] border border-[#1f2938] bg-[#0a0f16] px-3.5 py-2.5">
                 <div className="flex items-center gap-2.5">
                   {report.successRatePct >= 90 ? (
-                    <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
                   ) : (
-                    <AlertTriangle className="w-5 h-5 text-amber-400" />
+                    <AlertTriangle className="w-4 h-4 text-amber-400" />
                   )}
                   <div>
-                    <div className="text-xs font-semibold text-slate-100">
+                    <div className="text-xs font-mono font-semibold text-slate-100">
                       {report.successRatePct >= 95
                         ? 'GO FOR POWERED DESCENT — FLIGHT READY'
                         : 'CONDITIONAL FLIGHT READINESS'}
@@ -86,39 +85,37 @@ export function FlightReadinessModal({
                     </div>
                   </div>
                 </div>
-                <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-xs font-mono font-semibold text-emerald-300">
+                <span className="rounded-[2px] border border-emerald-500/45 bg-emerald-950/60 px-2.5 py-1 text-[11px] font-mono font-semibold text-emerald-300">
                   {report.successRatePct.toFixed(1)}% SUCCESS
                 </span>
               </div>
 
-              {/* 4 Key Metrics Grid */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-[#1b2432] border border-[#1b2432] rounded-[2px] overflow-hidden">
                 <MetricBox
-                  label="Success Rate"
+                  label="SUCCESS RATE"
                   value={`${report.successRatePct.toFixed(1)}%`}
                   sub={`${report.successCount} / ${report.missionCount} passed`}
                 />
                 <MetricBox
-                  label="Avg Fuel Remaining"
+                  label="AVG FUEL REM"
                   value={`${report.averageFuelRemainingKg.toFixed(1)} kg`}
                   sub="of 300 kg propellant"
                 />
                 <MetricBox
-                  label="P95 Touchdown |Vy|"
+                  label="P95 TOUCHDOWN |Vy|"
                   value={`${report.p95VerticalSpeedMs.toFixed(2)} m/s`}
                   sub="Spec limit <= 2.00 m/s"
                 />
                 <MetricBox
-                  label="P95 Touchdown Tilt"
+                  label="P95 TOUCHDOWN TILT"
                   value={`${report.p95TiltDeg.toFixed(2)}°`}
                   sub="Spec limit <= 5.00°"
                 />
               </div>
 
-              {/* 2D Landing Dispersion Scatter Plot + Mission Outcome Table */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-                <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 flex flex-col items-center gap-2">
-                  <div className="w-full flex items-center justify-between text-[11px] font-mono text-slate-300">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 items-start">
+                <div className="rounded-[2px] border border-[#1b2432] bg-[#0a0f16] p-3 flex flex-col items-center gap-2">
+                  <div className="w-full flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-300">
                     <span>2D Target Dispersion (m)</span>
                     <span className="text-slate-400">
                       Mean {report.meanDispersionM.toFixed(2)} m
@@ -128,9 +125,8 @@ export function FlightReadinessModal({
                     width={plotSize}
                     height={plotSize}
                     viewBox={`0 0 ${plotSize} ${plotSize}`}
-                    className="rounded-lg border border-slate-800 bg-slate-950"
+                    className="border border-[#1b2432] bg-[#05080d]"
                   >
-                    {/* Crosshair axes */}
                     <line
                       x1={0}
                       y1={plotSize / 2}
@@ -147,19 +143,18 @@ export function FlightReadinessModal({
                       stroke="#1e293b"
                       strokeDasharray="3 3"
                     />
-                    {/* 3.0m spec dispersion circle */}
                     <circle
                       cx={plotSize / 2}
                       cy={plotSize / 2}
                       r={specRadiusPx}
-                      fill="rgba(16, 185, 129, 0.06)"
-                      stroke="rgba(16, 185, 129, 0.45)"
+                      fill="rgba(34, 197, 94, 0.06)"
+                      stroke="rgba(34, 197, 94, 0.5)"
                       strokeDasharray="4 3"
                     />
                     <text
                       x={plotSize / 2 + specRadiusPx - 24}
                       y={plotSize / 2 - 4}
-                      fill="#34d399"
+                      fill="#4ade80"
                       fontSize="9"
                       fontFamily="monospace"
                     >
@@ -175,9 +170,9 @@ export function FlightReadinessModal({
                           cx={toPx(dx)}
                           cy={toPx(dz)}
                           r={3.2}
-                          fill={m.success ? '#10b981' : '#f43f5e'}
-                          fillOpacity={0.85}
-                          stroke="#020617"
+                          fill={m.success ? '#22c55e' : '#ef4444'}
+                          fillOpacity={0.9}
+                          stroke="#05080d"
                           strokeWidth={0.7}
                         >
                           <title>
@@ -190,22 +185,21 @@ export function FlightReadinessModal({
                     })}
                   </svg>
                   <div className="flex items-center gap-4 text-[10px] font-mono text-slate-400">
-                    <span className="flex items-center gap-1 text-emerald-300">
-                      <span className="h-2 w-2 rounded-full bg-emerald-400" /> Safe Touchdown
+                    <span className="flex items-center gap-1.5 text-emerald-300">
+                      <span className="h-2 w-2 bg-emerald-400" /> SAFE TOUCHDOWN
                     </span>
-                    <span className="flex items-center gap-1 text-rose-300">
-                      <span className="h-2 w-2 rounded-full bg-rose-500" /> Failure
+                    <span className="flex items-center gap-1.5 text-rose-300">
+                      <span className="h-2 w-2 bg-rose-500" /> FAILURE
                     </span>
                   </div>
                 </div>
 
-                {/* Seed Log / Failure Diagnostics */}
-                <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 flex flex-col gap-2 max-h-[318px]">
-                  <div className="text-[11px] font-mono text-slate-300 flex justify-between">
+                <div className="rounded-[2px] border border-[#1b2432] bg-[#0a0f16] p-3 flex flex-col gap-2 max-h-[318px]">
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-slate-300 flex justify-between border-b border-[#182130] pb-1.5">
                     <span>Per-Mission Diagnostics</span>
-                    <span className="text-slate-400">50 seeds</span>
+                    <span className="text-slate-500">50 SEEDS</span>
                   </div>
-                  <div className="overflow-y-auto divide-y divide-slate-800/70 text-[11px] font-mono pr-1">
+                  <div className="overflow-y-auto divide-y divide-[#151e2a] text-[10px] font-mono pr-1">
                     {report.missions.map((m) => (
                       <div
                         key={m.index}
@@ -246,10 +240,10 @@ function MetricBox({
   sub: string;
 }) {
   return (
-    <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3">
-      <div className="text-[10px] uppercase tracking-wider text-slate-400">{label}</div>
+    <div className="bg-[#080c12] p-2.5">
+      <div className="text-[9px] font-mono uppercase tracking-wider text-slate-400">{label}</div>
       <div className="mt-0.5 text-base font-mono font-semibold text-slate-50">{value}</div>
-      <div className="text-[10px] font-mono text-slate-500">{sub}</div>
+      <div className="text-[9px] font-mono text-slate-500">{sub}</div>
     </div>
   );
 }

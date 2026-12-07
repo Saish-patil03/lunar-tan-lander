@@ -15,6 +15,7 @@ export function NadirSensorPreview() {
   const costmapCanvasRef = useRef<HTMLCanvasElement>(null);
   const altLabelRef = useRef<HTMLSpanElement>(null);
   const confidenceLabelRef = useRef<HTMLSpanElement>(null);
+  const confidenceBarRef = useRef<HTMLDivElement>(null);
   const scaleLabelRef = useRef<HTMLSpanElement>(null);
   const dustOverlayRef = useRef<HTMLSpanElement>(null);
 
@@ -40,8 +41,8 @@ export function NadirSensorPreview() {
       }
       rawCtx.putImageData(rawImageData, 0, 0);
 
-      // Lunar optical reticle overlay
-      rawCtx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+      // Clean optical boresight reticle overlay
+      rawCtx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
       rawCtx.lineWidth = 1;
       rawCtx.beginPath();
       rawCtx.arc(64, 64, 14, 0, Math.PI * 2);
@@ -77,7 +78,7 @@ export function NadirSensorPreview() {
           ? '#fb7185'
           : env.availDivertDv < 45
             ? '#f59e0b'
-            : '#22d3ee';
+            : '#38bdf8';
         costmapCtx.lineWidth = 1.4;
         costmapCtx.setLineDash([3, 2]);
         costmapCtx.beginPath();
@@ -147,6 +148,15 @@ export function NadirSensorPreview() {
             ? `CONF ${res.confidence}%`
             : 'SCANNING';
       }
+      if (confidenceBarRef.current) {
+        const pct = res.opticalOccluded ? 20 : res.confidence;
+        confidenceBarRef.current.style.width = `${pct}%`;
+        confidenceBarRef.current.style.backgroundColor = res.opticalOccluded
+          ? '#f59e0b'
+          : res.confidence >= 60
+            ? '#22c55e'
+            : '#38bdf8';
+      }
       if (scaleLabelRef.current) {
         scaleLabelRef.current.textContent = `${res.metersPerPixel.toFixed(2)} m/px · R=${Math.round(res.reachability.maxReachM)}m`;
       }
@@ -168,64 +178,71 @@ export function NadirSensorPreview() {
   }, []);
 
   return (
-    <div className="rounded-xl border border-slate-800 bg-slate-900/85 p-3 flex flex-col gap-2">
-      <div className="flex items-center justify-between">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
-          Sensor &amp; Vision Feed (5 Hz · 60° FOV)
+    <div className="avionics-panel rounded-[2px] p-2.5 flex flex-col gap-2">
+      <div className="flex items-center justify-between border-b border-[#182130] pb-1.5">
+        <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+          SENSOR &amp; VISION FEED · 5 HZ · 60° FOV
         </span>
-        <span ref={altLabelRef} className="text-[11px] font-mono text-cyan-300">
+        <span ref={altLabelRef} className="text-[10px] font-mono font-semibold text-slate-200">
           ALT -- m
         </span>
       </div>
 
-      <div className="grid grid-cols-2 gap-2.5">
+      <div className="grid grid-cols-2 gap-2">
         <div className="flex flex-col gap-1">
-          <div className="relative aspect-square w-full overflow-hidden rounded-lg border border-slate-800 bg-black">
+          <div className="relative aspect-square w-full overflow-hidden rounded-[2px] border border-[#222d3d] bg-black">
             <canvas
               ref={rawCanvasRef}
               width={NADIR_RES}
               height={NADIR_RES}
               className="h-full w-full object-contain"
             />
-            <span className="pointer-events-none absolute top-1 left-1.5 rounded bg-slate-950/75 px-1 py-0.5 text-[9px] font-mono text-sky-300">
+            <span className="pointer-events-none absolute top-1 left-1 bg-[#05080d]/85 border border-slate-700/60 px-1 py-0.5 text-[9px] font-mono tracking-wider text-slate-200">
               NADIR CAM
             </span>
             <span
               ref={dustOverlayRef}
               style={{ display: 'none' }}
-              className="pointer-events-none absolute bottom-1 left-1.5 rounded border border-amber-500/50 bg-amber-950/85 px-1.5 py-0.5 text-[9px] font-mono text-amber-200"
+              className="pointer-events-none absolute bottom-1 left-1 border border-amber-500/60 bg-amber-950/90 px-1 py-0.5 text-[9px] font-mono text-amber-200"
             >
               DUST OCCLUDED
             </span>
           </div>
-          <span className="text-[10px] font-mono text-slate-400 text-center">
-            Raw Grayscale (128×128)
+          <span className="text-[9px] font-mono uppercase tracking-wider text-slate-500 text-center">
+            Raw Grayscale 128²
           </span>
         </div>
 
         <div className="flex flex-col gap-1">
-          <div className="relative aspect-square w-full overflow-hidden rounded-lg border border-slate-800 bg-black">
+          <div className="relative aspect-square w-full overflow-hidden rounded-[2px] border border-[#222d3d] bg-black">
             <canvas
               ref={costmapCanvasRef}
               width={NADIR_RES}
               height={NADIR_RES}
               className="h-full w-full object-contain"
             />
-            <span className="pointer-events-none absolute top-1 left-1.5 rounded bg-slate-950/75 px-1 py-0.5 text-[9px] font-mono text-emerald-300">
+            <span className="pointer-events-none absolute top-1 left-1 bg-[#05080d]/85 border border-slate-700/60 px-1 py-0.5 text-[9px] font-mono tracking-wider text-emerald-300">
               COSTMAP
             </span>
           </div>
-          <span className="text-[10px] font-mono text-emerald-300 text-center">
+          <span className="text-[9px] font-mono uppercase tracking-wider text-slate-400 text-center">
             Hazard Map (G/Y/R)
           </span>
         </div>
       </div>
 
-      <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 pt-1 border-t border-slate-800/80">
-        <span ref={confidenceLabelRef} className="text-emerald-300">
-          CONF --%
+      <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-slate-400 pt-1.5 border-t border-[#182130]">
+        <div className="flex items-center gap-2 min-w-0">
+          <span ref={confidenceLabelRef} className="text-slate-200 shrink-0">
+            CONF --%
+          </span>
+          <div className="h-1 w-14 bg-[#161e2b] overflow-hidden">
+            <div ref={confidenceBarRef} className="h-full w-0 bg-sky-400 transition-all duration-150" />
+          </div>
+        </div>
+        <span ref={scaleLabelRef} className="text-slate-400 shrink-0">
+          -- m/px
         </span>
-        <span ref={scaleLabelRef}>-- m/px</span>
       </div>
     </div>
   );
