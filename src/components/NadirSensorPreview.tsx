@@ -7,17 +7,13 @@ import {
 import { simTransientRef } from '../state/simStore';
 
 /**
- * Renders side-by-side 5 Hz 128x128 Raw Grayscale Nadir Camera Feed and
- * Live Hazard Costmap Overlay directly onto canvases via DOM refs (zero React re-renders).
+ * Minimal dual 128x128 Nadir Camera & Hazard Costmap feed driven by DOM refs (zero React re-renders).
  */
 export function NadirSensorPreview() {
   const rawCanvasRef = useRef<HTMLCanvasElement>(null);
   const costmapCanvasRef = useRef<HTMLCanvasElement>(null);
-  const altLabelRef = useRef<HTMLSpanElement>(null);
-  const confidenceLabelRef = useRef<HTMLSpanElement>(null);
-  const confidenceBarRef = useRef<HTMLDivElement>(null);
-  const scaleLabelRef = useRef<HTMLSpanElement>(null);
-  const dustOverlayRef = useRef<HTMLSpanElement>(null);
+  const metaLabelRef = useRef<HTMLSpanElement>(null);
+  const dustBadgeRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
     const rawCtx = rawCanvasRef.current?.getContext('2d');
@@ -26,6 +22,17 @@ export function NadirSensorPreview() {
 
     const rawImageData = rawCtx.createImageData(NADIR_RES, NADIR_RES);
     const costmapImageData = costmapCtx.createImageData(NADIR_RES, NADIR_RES);
+
+    let lastAltText = '-- m';
+    let lastScaleText = '--';
+    let lastConfText = '';
+
+    const syncMetaLabel = () => {
+      if (metaLabelRef.current) {
+        const parts = [lastAltText, lastScaleText, lastConfText].filter(Boolean);
+        metaLabelRef.current.textContent = parts.join(' · ');
+      }
+    };
 
     const drawNadirFrame = (frame: NadirSensorFrame) => {
       const src = frame.rgba;
@@ -41,31 +48,29 @@ export function NadirSensorPreview() {
       }
       rawCtx.putImageData(rawImageData, 0, 0);
 
-      // Clean optical boresight reticle overlay
-      rawCtx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
+      // Clean minimal boresight crosshair
+      rawCtx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
       rawCtx.lineWidth = 1;
       rawCtx.beginPath();
-      rawCtx.arc(64, 64, 14, 0, Math.PI * 2);
-      rawCtx.moveTo(64 - 22, 64);
-      rawCtx.lineTo(64 - 6, 64);
-      rawCtx.moveTo(64 + 6, 64);
-      rawCtx.lineTo(64 + 22, 64);
-      rawCtx.moveTo(64, 64 - 22);
-      rawCtx.lineTo(64, 64 - 6);
-      rawCtx.moveTo(64, 64 + 6);
-      rawCtx.lineTo(64, 64 + 22);
+      rawCtx.arc(64, 64, 12, 0, Math.PI * 2);
+      rawCtx.moveTo(64 - 19, 64);
+      rawCtx.lineTo(64 - 5, 64);
+      rawCtx.moveTo(64 + 5, 64);
+      rawCtx.lineTo(64 + 19, 64);
+      rawCtx.moveTo(64, 64 - 19);
+      rawCtx.lineTo(64, 64 - 5);
+      rawCtx.moveTo(64, 64 + 5);
+      rawCtx.lineTo(64, 64 + 19);
       rawCtx.stroke();
 
-      if (altLabelRef.current) {
-        altLabelRef.current.textContent = `ALT ${frame.centerRangeM.toFixed(1)} m`;
-      }
+      lastAltText = `${frame.centerRangeM.toFixed(0)}m`;
+      syncMetaLabel();
     };
 
     const drawVisionResult = (res: VisionOutput) => {
       costmapImageData.data.set(res.costmapRgba);
       costmapCtx.putImageData(costmapImageData, 0, 0);
 
-      // Overlay projected Real-Time Reachability Ellipse contour and unsafe target X onto 128x128 costmap
       const buf = simTransientRef.current;
       const latestFrame = buf.latestNadirFrame;
       if (latestFrame) {
@@ -78,8 +83,8 @@ export function NadirSensorPreview() {
           ? '#fb7185'
           : env.availDivertDv < 45
             ? '#f59e0b'
-            : '#38bdf8';
-        costmapCtx.lineWidth = 1.4;
+            : 'rgba(255, 255, 255, 0.85)';
+        costmapCtx.lineWidth = 1.25;
         costmapCtx.setLineDash([3, 2]);
         costmapCtx.beginPath();
         let started = false;
@@ -127,7 +132,7 @@ export function NadirSensorPreview() {
         );
         if (origPx) {
           costmapCtx.strokeStyle = '#ef4444';
-          costmapCtx.lineWidth = 2;
+          costmapCtx.lineWidth = 1.8;
           costmapCtx.beginPath();
           costmapCtx.moveTo(origPx.col - 4, origPx.row - 4);
           costmapCtx.lineTo(origPx.col + 4, origPx.row + 4);
@@ -137,29 +142,17 @@ export function NadirSensorPreview() {
         }
       }
 
-      if (dustOverlayRef.current) {
-        dustOverlayRef.current.style.display = res.opticalOccluded ? 'inline-block' : 'none';
+      if (dustBadgeRef.current) {
+        dustBadgeRef.current.style.display = res.opticalOccluded ? 'inline-block' : 'none';
       }
 
-      if (confidenceLabelRef.current) {
-        confidenceLabelRef.current.textContent = res.opticalOccluded
-          ? 'INERTIAL HOLD'
-          : res.confidence > 0
-            ? `CONF ${res.confidence}%`
-            : 'SCANNING';
-      }
-      if (confidenceBarRef.current) {
-        const pct = res.opticalOccluded ? 20 : res.confidence;
-        confidenceBarRef.current.style.width = `${pct}%`;
-        confidenceBarRef.current.style.backgroundColor = res.opticalOccluded
-          ? '#f59e0b'
-          : res.confidence >= 60
-            ? '#22c55e'
-            : '#38bdf8';
-      }
-      if (scaleLabelRef.current) {
-        scaleLabelRef.current.textContent = `${res.metersPerPixel.toFixed(2)} m/px · R=${Math.round(res.reachability.maxReachM)}m`;
-      }
+      lastScaleText = `${res.metersPerPixel.toFixed(1)} m/px`;
+      lastConfText = res.opticalOccluded
+        ? 'Inertial Hold'
+        : res.confidence > 0
+          ? `${res.confidence}% conf`
+          : 'Scanning';
+      syncMetaLabel();
     };
 
     if (simTransientRef.current.latestNadirFrame) {
@@ -178,72 +171,48 @@ export function NadirSensorPreview() {
   }, []);
 
   return (
-    <div className="avionics-panel rounded-[2px] p-2.5 flex flex-col gap-2">
-      <div className="flex items-center justify-between border-b border-[#182130] pb-1.5">
-        <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
-          SENSOR &amp; VISION FEED · 5 HZ · 60° FOV
-        </span>
-        <span ref={altLabelRef} className="text-[10px] font-mono font-semibold text-slate-200">
-          ALT -- m
+    <section className="flex flex-col gap-2">
+      <div className="flex items-baseline justify-between">
+        <h2 className="text-[11px] font-medium uppercase tracking-[0.08em] text-white/45">
+          Nadir Vision
+        </h2>
+        <span ref={metaLabelRef} className="text-[11px] font-mono text-white/55">
+          --
         </span>
       </div>
 
-      <div className="grid grid-cols-2 gap-2">
-        <div className="flex flex-col gap-1">
-          <div className="relative aspect-square w-full overflow-hidden rounded-[2px] border border-[#222d3d] bg-black">
+      <div className="grid grid-cols-2 gap-3">
+        <div className="flex flex-col gap-1.5">
+          <div className="relative aspect-square w-full overflow-hidden rounded bg-black ring-1 ring-white/[0.08]">
             <canvas
               ref={rawCanvasRef}
               width={NADIR_RES}
               height={NADIR_RES}
               className="h-full w-full object-contain"
             />
-            <span className="pointer-events-none absolute top-1 left-1 bg-[#05080d]/85 border border-slate-700/60 px-1 py-0.5 text-[9px] font-mono tracking-wider text-slate-200">
-              NADIR CAM
-            </span>
             <span
-              ref={dustOverlayRef}
+              ref={dustBadgeRef}
               style={{ display: 'none' }}
-              className="pointer-events-none absolute bottom-1 left-1 border border-amber-500/60 bg-amber-950/90 px-1 py-0.5 text-[9px] font-mono text-amber-200"
+              className="pointer-events-none absolute bottom-1.5 left-1.5 rounded bg-black/80 px-1.5 py-0.5 text-[10px] font-mono text-amber-300"
             >
-              DUST OCCLUDED
+              Dust Occluded
             </span>
           </div>
-          <span className="text-[9px] font-mono uppercase tracking-wider text-slate-500 text-center">
-            Raw Grayscale 128²
-          </span>
+          <span className="text-[10px] text-white/40">Grayscale · 60° FOV</span>
         </div>
 
-        <div className="flex flex-col gap-1">
-          <div className="relative aspect-square w-full overflow-hidden rounded-[2px] border border-[#222d3d] bg-black">
+        <div className="flex flex-col gap-1.5">
+          <div className="relative aspect-square w-full overflow-hidden rounded bg-black ring-1 ring-white/[0.08]">
             <canvas
               ref={costmapCanvasRef}
               width={NADIR_RES}
               height={NADIR_RES}
               className="h-full w-full object-contain"
             />
-            <span className="pointer-events-none absolute top-1 left-1 bg-[#05080d]/85 border border-slate-700/60 px-1 py-0.5 text-[9px] font-mono tracking-wider text-emerald-300">
-              COSTMAP
-            </span>
           </div>
-          <span className="text-[9px] font-mono uppercase tracking-wider text-slate-400 text-center">
-            Hazard Map (G/Y/R)
-          </span>
+          <span className="text-[10px] text-white/40">Costmap · Reachability</span>
         </div>
       </div>
-
-      <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-slate-400 pt-1.5 border-t border-[#182130]">
-        <div className="flex items-center gap-2 min-w-0">
-          <span ref={confidenceLabelRef} className="text-slate-200 shrink-0">
-            CONF --%
-          </span>
-          <div className="h-1 w-14 bg-[#161e2b] overflow-hidden">
-            <div ref={confidenceBarRef} className="h-full w-0 bg-sky-400 transition-all duration-150" />
-          </div>
-        </div>
-        <span ref={scaleLabelRef} className="text-slate-400 shrink-0">
-          -- m/px
-        </span>
-      </div>
-    </div>
+    </section>
   );
 }

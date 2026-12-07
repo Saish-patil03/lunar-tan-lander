@@ -3,13 +3,12 @@ import { TelemetrySample, TelemetrySnapshot } from '../state/simStore';
 interface MetricSpec {
   key: string;
   label: string;
-  numberText: string;
+  value: string;
   unit: string;
-  color: string;
   extract: (s: TelemetrySample) => number;
   fixedMin?: number;
   fixedMax?: number;
-  highlight?: boolean;
+  statusColor?: 'ok' | 'fail';
 }
 
 function buildSparklinePath(
@@ -51,117 +50,119 @@ export function TelemetrySparklines({ telemetry }: { telemetry: TelemetrySnapsho
   const metrics: MetricSpec[] = [
     {
       key: 'alt',
-      label: 'ALTITUDE AGL',
-      numberText: telemetry.agl.toFixed(1),
+      label: 'Altitude',
+      value: telemetry.agl.toFixed(1),
       unit: 'm',
-      color: '#38bdf8',
       extract: (s) => s.altitude,
       fixedMin: 0,
     },
     {
       key: 'vy',
-      label: 'VERTICAL VEL',
-      numberText: telemetry.vy.toFixed(2),
+      label: 'Vert Speed',
+      value: telemetry.vy.toFixed(2),
       unit: 'm/s',
-      color: '#22c55e',
       extract: (s) => s.vy,
-      highlight: telemetry.landed ? Math.abs(telemetry.vy) <= 2.0 : undefined,
+      statusColor: telemetry.landed
+        ? Math.abs(telemetry.vy) <= 2.0
+          ? 'ok'
+          : 'fail'
+        : undefined,
     },
     {
       key: 'vh',
-      label: 'HORIZ VEL',
-      numberText: telemetry.horizontalSpeed.toFixed(2),
+      label: 'Horiz Speed',
+      value: telemetry.horizontalSpeed.toFixed(2),
       unit: 'm/s',
-      color: '#cbd5e1',
       extract: (s) => s.horizontalSpeed,
       fixedMin: 0,
-      highlight: telemetry.landed ? telemetry.horizontalSpeed <= 0.5 : undefined,
+      statusColor: telemetry.landed
+        ? telemetry.horizontalSpeed <= 0.5
+          ? 'ok'
+          : 'fail'
+        : undefined,
     },
     {
       key: 'tilt',
-      label: 'ATTITUDE TILT',
-      numberText: telemetry.tiltDeg.toFixed(2),
+      label: 'Tilt',
+      value: telemetry.tiltDeg.toFixed(1),
       unit: 'deg',
-      color: '#f59e0b',
       extract: (s) => s.tiltDeg,
       fixedMin: 0,
       fixedMax: 36,
-      highlight: telemetry.landed ? telemetry.tiltDeg <= 5.0 : undefined,
+      statusColor: telemetry.landed ? (telemetry.tiltDeg <= 5.0 ? 'ok' : 'fail') : undefined,
     },
     {
       key: 'thr',
-      label: 'THROTTLE',
-      numberText: (telemetry.throttle * 100).toFixed(0),
+      label: 'Throttle',
+      value: (telemetry.throttle * 100).toFixed(0),
       unit: '%',
-      color: '#e2e8f0',
       extract: (s) => s.throttlePct,
       fixedMin: 0,
       fixedMax: 100,
     },
     {
       key: 'fuel',
-      label: 'PROPELLANT',
-      numberText: telemetry.fuel.toFixed(1),
+      label: 'Propellant',
+      value: telemetry.fuel.toFixed(1),
       unit: 'kg',
-      color: '#2dd4bf',
       extract: (s) => s.fuelKg,
       fixedMin: 0,
       fixedMax: 300,
-      highlight: telemetry.landed ? telemetry.fuel > 0 : undefined,
+      statusColor: telemetry.landed ? (telemetry.fuel > 0 ? 'ok' : 'fail') : undefined,
     },
   ];
 
   return (
-    <div className="rounded-[2px] border border-[#1b2432] bg-[#161f2c] grid grid-cols-2 gap-px overflow-hidden">
-      {metrics.map((m) => {
-        const cellAccent =
-          m.highlight === true
-            ? 'border-t-2 border-t-emerald-500 bg-[#08120e]'
-            : m.highlight === false
-              ? 'border-t-2 border-t-rose-500 bg-[#14090d]'
-              : 'bg-[#080c12]';
-        const path = buildSparklinePath(
-          telemetry.history,
-          m.extract,
-          120,
-          20,
-          m.fixedMin,
-          m.fixedMax,
-        );
+    <section className="flex flex-col gap-2.5">
+      <h2 className="text-[11px] font-medium uppercase tracking-[0.08em] text-white/45">
+        Telemetry
+      </h2>
+      <div className="grid grid-cols-2 gap-x-6 gap-y-3.5">
+        {metrics.map((m) => {
+          const path = buildSparklinePath(
+            telemetry.history,
+            m.extract,
+            120,
+            18,
+            m.fixedMin,
+            m.fixedMax,
+          );
+          const stroke =
+            m.statusColor === 'ok'
+              ? '#34d399'
+              : m.statusColor === 'fail'
+                ? '#fb7185'
+                : 'rgba(255, 255, 255, 0.55)';
+          const numColor =
+            m.statusColor === 'ok'
+              ? 'text-emerald-300'
+              : m.statusColor === 'fail'
+                ? 'text-rose-300'
+                : 'text-white/95';
 
-        return (
-          <div key={m.key} className={`px-2.5 py-1.5 flex flex-col gap-1 ${cellAccent}`}>
-            <div className="flex items-baseline justify-between gap-1">
-              <span className="font-mono text-[9px] uppercase tracking-[0.08em] text-slate-400">
-                {m.label}
-              </span>
-              <span className="font-mono text-[13px] font-semibold text-slate-50 leading-none">
-                {m.numberText}
-                <span className="ml-0.5 text-[9px] font-normal text-slate-500">{m.unit}</span>
-              </span>
+          return (
+            <div key={m.key} className="flex flex-col gap-1">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-[11px] text-white/45">{m.label}</span>
+                <span className={`font-mono text-[13px] font-medium ${numColor}`}>
+                  {m.value}
+                  <span className="ml-0.5 text-[10px] text-white/35">{m.unit}</span>
+                </span>
+              </div>
+              <svg viewBox="0 0 120 18" className="h-3.5 w-full overflow-visible">
+                <path
+                  d={path}
+                  fill="none"
+                  stroke={stroke}
+                  strokeWidth="1.25"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
             </div>
-            <svg viewBox="0 0 120 20" className="h-4 w-full overflow-visible">
-              <line
-                x1={0}
-                y1={10}
-                x2={120}
-                y2={10}
-                stroke="rgba(148, 163, 184, 0.12)"
-                strokeDasharray="2 3"
-                strokeWidth="0.8"
-              />
-              <path
-                d={path}
-                fill="none"
-                stroke={m.color}
-                strokeWidth="1.45"
-                strokeLinecap="square"
-                strokeLinejoin="miter"
-              />
-            </svg>
-          </div>
-        );
-      })}
-    </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }

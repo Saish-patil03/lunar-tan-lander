@@ -1,22 +1,6 @@
-import { ChangeEvent, useEffect, useRef, useState } from 'react';
-import {
-  Activity,
-  FastForward,
-  Gamepad2,
-  Lock,
-  Pause,
-  Play,
-  RotateCcw,
-  Shuffle,
-  Sun,
-  Upload,
-  Zap,
-} from 'lucide-react';
-import {
-  CameraViewMode,
-  getCappedPixelRatio,
-  useSimStore,
-} from './state/simStore';
+import { ChangeEvent, useEffect, useRef } from 'react';
+import { Pause, Play, RotateCcw } from 'lucide-react';
+import { CameraViewMode, useSimStore } from './state/simStore';
 import { DEFAULT_LANDER_PARAMS } from './sim/physics';
 import { LunarScene } from './components/LunarScene';
 import { NadirSensorPreview } from './components/NadirSensorPreview';
@@ -25,49 +9,41 @@ import { FlightReadinessModal } from './components/FlightReadinessModal';
 import { GncPhase, TerminalHoverStatus } from './sim/gnc';
 
 const PHASE_LABELS: Record<GncPhase, string> = {
-  BRAKING: 'BRAKING',
-  HAZARD_DETECTION: 'HAZARD DETECTION',
-  DIVERT_APPROACH: 'DIVERT',
-  TERMINAL_DESCENT: 'TERMINAL',
-  MANUAL: 'MANUAL',
-  ATO: 'ATO ESCAPE',
-  LANDED: 'TOUCHDOWN',
-  ABORT: 'ABORT',
+  BRAKING: 'Braking',
+  HAZARD_DETECTION: 'Hazard Scan',
+  DIVERT_APPROACH: 'Divert',
+  TERMINAL_DESCENT: 'Terminal',
+  MANUAL: 'Manual',
+  ATO: 'ATO Escape',
+  LANDED: 'Touchdown',
+  ABORT: 'Abort',
 };
 
-const PHASE_BADGE_STYLES: Record<GncPhase, string> = {
-  BRAKING: 'border-amber-500/45 bg-amber-950/50 text-amber-300',
-  HAZARD_DETECTION: 'border-sky-500/45 bg-sky-950/50 text-sky-300',
-  DIVERT_APPROACH: 'border-indigo-400/50 bg-indigo-950/50 text-indigo-200',
-  TERMINAL_DESCENT: 'border-emerald-500/45 bg-emerald-950/50 text-emerald-300',
-  MANUAL: 'border-sky-400/60 bg-sky-950/70 text-sky-200',
-  ATO: 'border-rose-500/70 bg-rose-950/70 text-rose-200',
-  LANDED: 'border-emerald-400/60 bg-emerald-950/60 text-emerald-200',
-  ABORT: 'border-rose-500/70 bg-rose-950/70 text-rose-200',
+const PHASE_DOT_COLOR: Record<GncPhase, string> = {
+  BRAKING: 'bg-amber-400',
+  HAZARD_DETECTION: 'bg-sky-400',
+  DIVERT_APPROACH: 'bg-indigo-400',
+  TERMINAL_DESCENT: 'bg-emerald-400',
+  MANUAL: 'bg-white',
+  ATO: 'bg-rose-500',
+  LANDED: 'bg-emerald-400',
+  ABORT: 'bg-rose-500',
 };
 
-const HOVER_STATUS_LABELS: Record<TerminalHoverStatus, string> = {
-  PENDING: '15m CHECK QUEUED',
-  HOVER_CHECKING: '15m HOVER VERIFYING',
-  RETARGETING: '15m HOVER RETARGET',
-  VERIFIED: '15m FOOTPAD VERIFIED',
-  INERTIAL_HOLD: 'INERTIAL HOLD (<30m)',
-};
-
-const HOVER_STATUS_STYLES: Record<TerminalHoverStatus, string> = {
-  PENDING: 'border-[#253142] bg-[#0a0f16] text-slate-400',
-  HOVER_CHECKING: 'border-amber-500/50 bg-amber-950/50 text-amber-200',
-  RETARGETING: 'border-indigo-400/60 bg-indigo-950/50 text-indigo-200',
-  VERIFIED: 'border-emerald-500/50 bg-emerald-950/50 text-emerald-300',
-  INERTIAL_HOLD: 'border-amber-500/55 bg-amber-950/60 text-amber-200',
+const HOVER_LABELS: Record<TerminalHoverStatus, string> = {
+  PENDING: '15m Check Queued',
+  HOVER_CHECKING: '15m Hover Check...',
+  RETARGETING: '15m Hover Hop',
+  VERIFIED: '15m Verified',
+  INERTIAL_HOLD: 'Inertial Hold',
 };
 
 const CAMERA_MODES: { id: CameraViewMode; label: string }[] = [
-  { id: 'chase', label: 'Chase Cam' },
-  { id: 'overview', label: 'Orbital Overview' },
+  { id: 'chase', label: 'Chase' },
+  { id: 'overview', label: 'Orbital' },
   { id: 'globe', label: 'Full Moon' },
-  { id: 'pad', label: 'Landing Pad Cam' },
-  { id: 'onboard', label: 'Lander Onboard Cam' },
+  { id: 'pad', label: 'Pad' },
+  { id: 'onboard', label: 'Onboard' },
 ];
 
 export function App() {
@@ -117,7 +93,6 @@ export function App() {
   const openMcModal = useSimStore((s) => s.openMcModal);
   const advanceSimulationFrame = useSimStore((s) => s.advanceSimulationFrame);
 
-  const [pixelRatioCap] = useState(() => getCappedPixelRatio());
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -140,7 +115,6 @@ export function App() {
     return () => cancelAnimationFrame(rafId);
   }, [running, ecoMode, advanceSimulationFrame]);
 
-  // Keyboard flight controls when Manual Override mode is active
   useEffect(() => {
     if (telemetry.controlMode !== 'manual' || telemetry.landed) return;
     const onKeyDown = (ev: KeyboardEvent) => {
@@ -178,108 +152,88 @@ export function App() {
     e.target.value = '';
   };
 
-  return (
-    <div className="h-screen w-screen overflow-hidden bg-[#05070b] text-slate-100 flex flex-col">
-      {/* Slim Aerospace Telemetry Header Strip (Single-Row Desktop) */}
-      <header className="shrink-0 h-11 border-b border-[#1b2432] bg-[#070a10] px-3.5 flex items-center justify-between gap-2 overflow-hidden">
-        <div className="flex items-center gap-3 min-w-0">
-          {/* Precision Optical Reticle Emblem */}
-          <svg width="20" height="20" viewBox="0 0 20 20" className="shrink-0 text-slate-200">
-            <circle cx="10" cy="10" r="7.5" fill="none" stroke="currentColor" strokeWidth="1.2" strokeOpacity="0.65" />
-            <line x1="10" y1="0.5" x2="10" y2="4.5" stroke="#38bdf8" strokeWidth="1.2" />
-            <line x1="10" y1="15.5" x2="10" y2="19.5" stroke="#38bdf8" strokeWidth="1.2" />
-            <line x1="0.5" y1="10" x2="4.5" y2="10" stroke="#38bdf8" strokeWidth="1.2" />
-            <line x1="15.5" y1="10" x2="19.5" y2="10" stroke="#38bdf8" strokeWidth="1.2" />
-            <circle cx="10" cy="10" r="1.5" fill="#e2e8f0" />
-          </svg>
+  const activeFaultCount = [
+    faults.surpriseBoulderSpawned,
+    faults.thrustLoss20,
+    faults.highSensorNoise,
+    faults.plumeDustOcclusion,
+    faults.imuDrift,
+  ].filter(Boolean).length;
 
-          <div className="flex items-center gap-2.5 min-w-0">
-            <h1 className="text-[13px] font-semibold tracking-[0.14em] uppercase text-slate-50 whitespace-nowrap">
-              Lunar-TRN
-            </h1>
-            <span className="text-slate-700 font-mono hidden sm:inline">/</span>
-            <span className="hidden lg:inline font-mono text-[10px] tracking-wider text-slate-500 whitespace-nowrap">
-              SEED {telemetry.terrainSeed}
-            </span>
-            <span
-              className={`inline-flex items-center rounded-[2px] border px-2 py-0.5 text-[10px] font-mono font-semibold tracking-wider whitespace-nowrap ${
-                PHASE_BADGE_STYLES[telemetry.phase]
-              }`}
-            >
-              {PHASE_LABELS[telemetry.phase]}
-            </span>
-            <span className="text-[11px] font-mono font-medium text-slate-300 whitespace-nowrap">
-              T+{telemetry.time.toFixed(1)}s
-            </span>
-          </div>
+  return (
+    <div className="h-screen w-screen overflow-hidden bg-[#050608] text-white/90 flex flex-col">
+      {/* Ultra-Minimal Top Navigation Bar */}
+      <header className="shrink-0 h-10 border-b border-white/[0.06] bg-[#06070a] px-4 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="text-[13px] font-semibold tracking-tight text-white">
+            Lunar-TRN
+          </span>
+          <span className="text-white/20">·</span>
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-white/75">
+            <span className={`h-1.5 w-1.5 rounded-full ${PHASE_DOT_COLOR[telemetry.phase]}`} />
+            {PHASE_LABELS[telemetry.phase]}
+          </span>
+          <span className="font-mono text-[11px] text-white/40">
+            T+{telemetry.time.toFixed(1)}s
+          </span>
+          <span className="hidden md:inline font-mono text-[11px] text-white/25">
+            Seed {telemetry.terrainSeed}
+          </span>
         </div>
 
-        {/* Right Telemetry Actions & Lock Readout */}
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="hidden xl:inline-flex items-center gap-1.5 rounded-[2px] border border-amber-500/25 bg-[#120e07] px-2 py-1 text-[10px] font-mono tracking-wider text-amber-300/90 whitespace-nowrap">
-            <span className="h-1.5 w-1.5 bg-amber-400" />
-            EARTH SIGNAL DELAY: 1.28s — AUTONOMOUS MODE LOCKED
-          </div>
+        <div className="flex items-center gap-4 shrink-0">
+          <span className="hidden lg:inline font-mono text-[11px] text-white/35">
+            1.28s Earth delay · Autonomous
+          </span>
 
           <button
             type="button"
             onClick={runMonteCarloVerification}
             disabled={mcRunning}
-            className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#2a384c] bg-[#0e1520] px-2.5 py-1 text-[11px] font-mono font-medium text-slate-100 hover:border-sky-400/60 hover:bg-[#131d2c] disabled:opacity-50 transition whitespace-nowrap"
+            className="text-[11px] font-medium text-white/70 hover:text-white disabled:opacity-40 transition whitespace-nowrap"
           >
-            <Activity className="w-3.5 h-3.5 text-sky-400" />
             {mcRunning
-              ? `Verifying ${mcProgress?.completed ?? 0}/50...`
-              : 'Run 50-Mission Monte Carlo Verification'}
+              ? `Monte Carlo ${mcProgress?.completed ?? 0}/50`
+              : 'Monte Carlo (50)'}
           </button>
 
           {mcReport && !mcModalOpen ? (
             <button
               type="button"
               onClick={openMcModal}
-              className="rounded-[2px] border border-emerald-500/45 bg-emerald-950/60 px-2 py-1 text-[10px] font-mono font-semibold text-emerald-300 hover:border-emerald-400 whitespace-nowrap"
+              className="font-mono text-[11px] text-emerald-300/90 hover:text-emerald-200 whitespace-nowrap"
             >
-              Report ({mcReport.successRatePct.toFixed(0)}%)
+              Report {mcReport.successRatePct.toFixed(0)}%
             </button>
           ) : null}
-
-          <span className="hidden 2xl:inline-flex items-center text-[10px] font-mono text-slate-500 pl-1 whitespace-nowrap">
-            DPR {pixelRatioCap.toFixed(2)}x · UI 10 Hz
-          </span>
         </div>
       </header>
 
       {demError ? (
-        <div className="bg-rose-950/90 border-b border-rose-500/40 px-4 py-1 text-[11px] font-mono text-rose-200">
-          DEM LOAD ERROR: {demError}
+        <div className="bg-rose-950/80 border-b border-rose-500/30 px-4 py-1 text-[11px] text-rose-200">
+          DEM error: {demError}
         </div>
       ) : null}
 
-      {/* Main Workspace: Left 68% 3D Optical Viewport + Right 32% Integrated Avionics Rack */}
+      {/* Main Split Workspace: 70% Open 3D Viewport + 30% Calm Telemetry Instrument Column */}
       <main className="flex-1 min-h-0 flex flex-col lg:flex-row">
-        {/* Left 68%: 3D Lunar Descent Viewport */}
-        <section className="relative flex-1 lg:w-[68%] lg:flex-none min-h-[380px] border-b lg:border-b-0 lg:border-r border-[#1b2432]">
+        {/* Left 70%: Clean Unobstructed 3D Viewport */}
+        <section className="relative flex-1 lg:w-[70%] lg:flex-none min-h-[380px] border-b lg:border-b-0 lg:border-r border-white/[0.06]">
           <LunarScene />
 
-          {/* Corner Viewfinder Fiducials */}
-          <div className="pointer-events-none absolute top-1.5 left-1.5 h-2.5 w-2.5 border-t border-l border-slate-400/30" />
-          <div className="pointer-events-none absolute top-1.5 right-1.5 h-2.5 w-2.5 border-t border-r border-slate-400/30" />
-          <div className="pointer-events-none absolute bottom-1.5 left-1.5 h-2.5 w-2.5 border-b border-l border-slate-400/30" />
-          <div className="pointer-events-none absolute bottom-1.5 right-1.5 h-2.5 w-2.5 border-b border-r border-slate-400/30" />
-
-          {/* Top Viewport Flight Bar: Non-overlapping Left Camera Rail + Right Autonomy/ATO Rail */}
-          <div className="pointer-events-none absolute top-3 left-3 right-3 flex flex-wrap items-start justify-between gap-2">
-            <div className="pointer-events-auto flex flex-col items-start gap-1.5">
-              <div className="hud-surface rounded-[2px] flex flex-wrap items-center divide-x divide-[#1b2432] overflow-hidden">
+          {/* Minimal Floating Top Controls */}
+          <div className="pointer-events-none absolute top-3.5 left-4 right-4 flex flex-wrap items-start justify-between gap-2">
+            <div className="pointer-events-auto flex flex-col items-start gap-2">
+              <div className="inline-flex items-center rounded-full bg-black/55 p-0.5 backdrop-blur-md ring-1 ring-white/[0.08]">
                 {CAMERA_MODES.map((m) => (
                   <button
                     key={m.id}
                     type="button"
                     onClick={() => setCameraMode(m.id)}
-                    className={`px-2 py-1 text-[10.5px] font-mono tracking-wide transition whitespace-nowrap ${
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition whitespace-nowrap ${
                       cameraMode === m.id
-                        ? 'bg-[#152030] text-white border-b-2 border-b-sky-400'
-                        : 'text-slate-400 hover:text-slate-200 hover:bg-[#0e1520]'
+                        ? 'bg-white/[0.14] text-white'
+                        : 'text-white/50 hover:text-white/85'
                     }`}
                   >
                     {m.label}
@@ -288,129 +242,96 @@ export function App() {
               </div>
 
               {cameraMode === 'globe' ? (
-                <div className="hud-surface rounded-[2px] flex items-center gap-2.5 px-2.5 py-1 text-[10.5px] font-mono">
+                <div className="inline-flex items-center gap-2.5 rounded-full bg-black/55 px-3 py-1 backdrop-blur-md ring-1 ring-white/[0.08] text-[11px]">
                   <button
                     type="button"
                     onClick={togglePhaseOrbiting}
-                    className={`rounded-[2px] border px-2 py-0.5 font-semibold transition ${
-                      phaseOrbiting
-                        ? 'border-amber-400/50 bg-amber-950/60 text-amber-200'
-                        : 'border-[#253142] bg-[#0c121b] text-slate-300'
+                    className={`font-medium transition ${
+                      phaseOrbiting ? 'text-amber-300' : 'text-white/55 hover:text-white'
                     }`}
                   >
-                    {phaseOrbiting ? 'Sun Orbit ON' : 'Hold Phase'}
+                    {phaseOrbiting ? 'Orbiting Sun' : 'Hold Phase'}
                   </button>
-                  <label className="flex items-center gap-2 text-slate-400">
-                    <span className="text-[9px] tracking-wider">PHASE</span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={360}
-                      step={1}
-                      value={Math.round(lunarPhaseDeg)}
-                      onChange={(e) => setLunarPhaseDeg(Number(e.target.value))}
-                      className="avionics-slider w-24"
-                    />
-                    <span className="w-8 text-right text-slate-100">
-                      {Math.round(lunarPhaseDeg)}°
-                    </span>
-                  </label>
+                  <input
+                    type="range"
+                    min={0}
+                    max={360}
+                    step={1}
+                    value={Math.round(lunarPhaseDeg)}
+                    onChange={(e) => setLunarPhaseDeg(Number(e.target.value))}
+                    className="minimal-slider w-20"
+                    aria-label="Lunar Phase"
+                  />
+                  <span className="font-mono text-white/75 w-7 text-right">
+                    {Math.round(lunarPhaseDeg)}°
+                  </span>
                 </div>
               ) : null}
             </div>
 
-            <div className="pointer-events-auto flex flex-col items-end gap-1">
-              <div className="flex flex-wrap items-center justify-end gap-1">
-                <button
-                  type="button"
-                  onClick={toggleAutonomy}
-                  disabled={telemetry.controlMode !== 'auto' || telemetry.landed}
-                  className={`hud-surface rounded-[2px] inline-flex items-center gap-1.5 px-2 py-1 text-[10.5px] font-mono font-medium transition disabled:opacity-50 whitespace-nowrap ${
-                    autonomyEnabled
-                      ? 'text-slate-100 hover:border-slate-500'
-                      : 'border-rose-500/60 bg-rose-950/80 text-rose-200'
-                  }`}
-                  title="Toggle autonomous Vision-TRN hazard avoidance vs Blind Landing"
-                >
-                  <span
-                    className={`h-1.5 w-1.5 ${
-                      autonomyEnabled ? 'bg-emerald-400' : 'bg-rose-500'
-                    }`}
-                  />
-                  {autonomyEnabled ? 'Autonomy ON (TRN)' : 'Autonomy OFF'}
-                </button>
+            <div className="pointer-events-auto inline-flex items-center rounded-full bg-black/55 p-0.5 backdrop-blur-md ring-1 ring-white/[0.08]">
+              <button
+                type="button"
+                onClick={toggleAutonomy}
+                disabled={telemetry.controlMode !== 'auto' || telemetry.landed}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-45 whitespace-nowrap ${
+                  autonomyEnabled ? 'text-white' : 'text-rose-300'
+                }`}
+                title="Toggle autonomous Vision-TRN hazard avoidance vs Blind Landing"
+              >
+                {autonomyEnabled ? 'TRN On' : 'TRN Off'}
+              </button>
 
-                <button
-                  type="button"
-                  onClick={toggleControlMode}
-                  disabled={telemetry.landed || telemetry.phase === 'ABORT' || telemetry.controlMode === 'ato'}
-                  className={`hud-surface rounded-[2px] inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-mono font-medium transition disabled:opacity-45 whitespace-nowrap ${
-                    telemetry.controlMode === 'manual'
-                      ? 'border-sky-400 bg-sky-950/80 text-sky-200'
-                      : 'text-slate-300 hover:border-slate-500'
-                  }`}
-                  title="Switch between closed-loop AUTO guidance and Manual Pilot attitude/throttle override"
-                >
-                  <Gamepad2 className="w-3 h-3 text-sky-400" />
-                  {telemetry.controlMode === 'manual' ? 'MANUAL ON' : 'Manual Override'}
-                </button>
+              <button
+                type="button"
+                onClick={toggleControlMode}
+                disabled={telemetry.landed || telemetry.phase === 'ABORT' || telemetry.controlMode === 'ato'}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-40 whitespace-nowrap ${
+                  telemetry.controlMode === 'manual'
+                    ? 'bg-white/[0.15] text-white'
+                    : 'text-white/55 hover:text-white'
+                }`}
+                title="Toggle Manual Flight Stick override"
+              >
+                Manual
+              </button>
 
-                <button
-                  type="button"
-                  onClick={() => triggerAtoEscape('MANUAL FLIGHT DIRECTOR ATO')}
-                  disabled={telemetry.landed || telemetry.phase === 'ABORT' || telemetry.controlMode === 'ato' || telemetry.fuel <= 1}
-                  className={`rounded-[2px] border px-2 py-1 text-[10.5px] font-mono font-semibold transition disabled:opacity-45 whitespace-nowrap ${
-                    telemetry.controlMode === 'ato'
-                      ? 'border-rose-400 bg-rose-900/90 text-white'
-                      : telemetry.atoRecommendedReason
-                        ? 'animate-pulse border-rose-400 bg-rose-900/90 ato-hatch text-rose-100'
-                        : 'border-rose-500/55 bg-[#19080c]/90 ato-hatch text-rose-200 hover:border-rose-400'
-                  }`}
-                  title="Trigger automated Abort-to-Orbit (ATO) full-thrust escape ascent burn"
-                >
-                  {telemetry.controlMode === 'ato' ? 'ATO BURNING' : 'Abort-to-Orbit (ATO)'}
-                </button>
-              </div>
-
-              <div className="pointer-events-none hud-surface rounded-[2px] px-2 py-0.5 text-[10px] font-mono flex items-center gap-2 text-slate-300">
-                <span className="flex items-center gap-1 text-rose-300">
-                  <span className="inline-block h-1.5 w-1.5 bg-rose-500" />
-                  Hazard ({telemetry.originalTargetX}, {telemetry.originalTargetZ})
-                </span>
-                <span className="text-slate-700">|</span>
-                <span className="flex items-center gap-1 text-emerald-300">
-                  <span className="inline-block h-1.5 w-1.5 bg-emerald-400" />
-                  Safe ({telemetry.targetX.toFixed(1)}, {telemetry.targetZ.toFixed(1)})
-                </span>
-                <span className="text-slate-700">|</span>
-                <span className="text-sky-300">
-                  Reach {Math.round(telemetry.reachabilityRadiusM)}m
-                </span>
-              </div>
+              <button
+                type="button"
+                onClick={() => triggerAtoEscape('MANUAL FLIGHT DIRECTOR ATO')}
+                disabled={telemetry.landed || telemetry.phase === 'ABORT' || telemetry.controlMode === 'ato' || telemetry.fuel <= 1}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-40 whitespace-nowrap ${
+                  telemetry.controlMode === 'ato'
+                    ? 'bg-rose-500/80 text-white'
+                    : telemetry.atoRecommendedReason
+                      ? 'animate-pulse text-rose-300'
+                      : 'text-rose-300/80 hover:text-rose-200'
+                }`}
+                title="Trigger automated Abort-to-Orbit (ATO) ascent escape burn"
+              >
+                {telemetry.controlMode === 'ato' ? 'ATO Active' : 'ATO'}
+              </button>
             </div>
           </div>
 
-          {/* Manual Attitude & Throttle Control Pad (shown cleanly when Manual Override active) */}
+          {/* Minimal Manual Flight Stick Overlay */}
           {telemetry.controlMode === 'manual' && !telemetry.landed ? (
-            <div className="hud-surface absolute bottom-16 right-3 w-60 rounded-[2px] border-sky-400/45 p-2.5 text-xs flex flex-col gap-2">
-              <div className="flex items-center justify-between border-b border-[#1b2432] pb-1.5">
-                <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold tracking-wider text-sky-300">
-                  <Gamepad2 className="w-3.5 h-3.5" />
-                  MANUAL FLIGHT STICK
-                </span>
+            <div className="absolute bottom-16 right-4 w-56 rounded-lg bg-black/75 p-3 backdrop-blur-md ring-1 ring-white/[0.12] flex flex-col gap-2.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-medium text-white">Manual Control</span>
                 <button
                   type="button"
                   onClick={toggleControlMode}
-                  className="rounded-[2px] border border-sky-500/45 bg-sky-950/60 px-1.5 py-0.5 text-[9.5px] font-mono text-sky-200 hover:border-sky-400"
+                  className="text-white/55 hover:text-white transition"
                 >
-                  Resume AUTO
+                  Resume Auto
                 </button>
               </div>
 
-              <label className="flex flex-col gap-1 text-[10px] font-mono text-slate-400">
-                <div className="flex justify-between">
-                  <span>PITCH (-X/+X · W/S)</span>
-                  <span className="text-slate-100">{telemetry.manualCommand.pitchDeg.toFixed(0)}°</span>
+              <label className="flex flex-col gap-1 text-[10px] text-white/50">
+                <div className="flex justify-between font-mono">
+                  <span>Pitch (W/S)</span>
+                  <span className="text-white/90">{telemetry.manualCommand.pitchDeg.toFixed(0)}°</span>
                 </div>
                 <input
                   type="range"
@@ -419,14 +340,14 @@ export function App() {
                   step={1}
                   value={Math.round(telemetry.manualCommand.pitchDeg)}
                   onChange={(e) => setManualCommand({ pitchDeg: Number(e.target.value) })}
-                  className="avionics-slider"
+                  className="minimal-slider"
                 />
               </label>
 
-              <label className="flex flex-col gap-1 text-[10px] font-mono text-slate-400">
-                <div className="flex justify-between">
-                  <span>ROLL (-Z/+Z · A/D)</span>
-                  <span className="text-slate-100">{telemetry.manualCommand.rollDeg.toFixed(0)}°</span>
+              <label className="flex flex-col gap-1 text-[10px] text-white/50">
+                <div className="flex justify-between font-mono">
+                  <span>Roll (A/D)</span>
+                  <span className="text-white/90">{telemetry.manualCommand.rollDeg.toFixed(0)}°</span>
                 </div>
                 <input
                   type="range"
@@ -435,14 +356,14 @@ export function App() {
                   step={1}
                   value={Math.round(telemetry.manualCommand.rollDeg)}
                   onChange={(e) => setManualCommand({ rollDeg: Number(e.target.value) })}
-                  className="avionics-slider"
+                  className="minimal-slider"
                 />
               </label>
 
-              <label className="flex flex-col gap-1 text-[10px] font-mono text-slate-400">
-                <div className="flex justify-between">
-                  <span>THROTTLE (Q/E)</span>
-                  <span className="text-amber-300">{Math.round(telemetry.manualCommand.throttle * 100)}%</span>
+              <label className="flex flex-col gap-1 text-[10px] text-white/50">
+                <div className="flex justify-between font-mono">
+                  <span>Throttle (Q/E)</span>
+                  <span className="text-white/90">{Math.round(telemetry.manualCommand.throttle * 100)}%</span>
                 </div>
                 <input
                   type="range"
@@ -451,17 +372,17 @@ export function App() {
                   step={1}
                   value={Math.round(telemetry.manualCommand.throttle * 100)}
                   onChange={(e) => setManualCommand({ throttle: Number(e.target.value) / 100 })}
-                  className="avionics-slider"
+                  className="minimal-slider"
                 />
               </label>
 
-              <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+              <div className="flex items-center justify-between pt-1 border-t border-white/[0.08] text-[10px]">
                 <button
                   type="button"
                   onClick={() => setManualCommand({ pitchDeg: 0, rollDeg: 0 })}
-                  className="rounded-[2px] border border-[#253142] bg-[#0c121b] py-1 text-[10px] font-mono text-slate-200 hover:border-slate-500"
+                  className="text-white/60 hover:text-white"
                 >
-                  Level 0° (R)
+                  Level (R)
                 </button>
                 <button
                   type="button"
@@ -472,7 +393,7 @@ export function App() {
                         (DEFAULT_LANDER_PARAMS.maxThrust * (faults.thrustLoss20 ? 0.8 : 1.0)),
                     })
                   }
-                  className="rounded-[2px] border border-amber-500/40 bg-amber-950/50 py-1 text-[10px] font-mono text-amber-200 hover:border-amber-400"
+                  className="text-amber-300/85 hover:text-amber-200"
                 >
                   Hover Trim
                 </button>
@@ -480,75 +401,63 @@ export function App() {
             </div>
           ) : null}
 
-          {/* Bottom Flight Transport Console Bar */}
-          <div className="pointer-events-none absolute bottom-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="pointer-events-auto hud-surface rounded-[2px] flex flex-wrap items-center divide-x divide-[#1b2432] overflow-hidden">
+          {/* Quiet Floating Playback Transport Capsule */}
+          <div className="pointer-events-none absolute bottom-4 left-4 right-4 flex items-center justify-between">
+            <div className="pointer-events-auto inline-flex flex-wrap items-center gap-0.5 rounded-full bg-black/60 p-1 backdrop-blur-md ring-1 ring-white/[0.08]">
               <button
                 type="button"
                 onClick={toggleRunning}
                 disabled={telemetry.landed}
-                className="inline-flex items-center gap-1.5 bg-slate-100 px-3 py-1.5 text-[11px] font-mono font-semibold text-[#05070b] hover:bg-white disabled:bg-[#1a2230] disabled:text-slate-400 transition whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-black hover:bg-white/90 disabled:bg-white/15 disabled:text-white/40 transition whitespace-nowrap"
               >
-                {running ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                {running ? 'Pause' : telemetry.landed ? 'Touchdown' : 'Start Descent'}
+                {running ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                {running ? 'Pause' : telemetry.landed ? 'Landed' : 'Start Descent'}
               </button>
 
               <button
                 type="button"
                 onClick={resetSimulation}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-mono text-slate-300 hover:bg-[#101722] hover:text-white transition whitespace-nowrap"
+                className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-white/65 hover:text-white transition whitespace-nowrap"
+                title="Reset flight"
               >
-                <RotateCcw className="w-3 h-3 text-slate-400" />
+                <RotateCcw className="w-3 h-3" />
                 Reset
               </button>
 
               <button
                 type="button"
                 onClick={randomizeTerrainSeed}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-mono text-slate-300 hover:bg-[#101722] hover:text-white transition whitespace-nowrap"
+                className="rounded-full px-2.5 py-1 text-[11px] text-white/65 hover:text-white transition whitespace-nowrap"
               >
-                <Shuffle className="w-3 h-3 text-sky-400" />
-                New Terrain Seed
+                New Seed
               </button>
+
+              <span className="h-3 w-px bg-white/10 mx-0.5" />
 
               <button
                 type="button"
                 onClick={toggleSimSpeed}
-                className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-mono font-semibold transition whitespace-nowrap ${
-                  simSpeed === 2
-                    ? 'bg-amber-950/60 text-amber-200'
-                    : 'text-slate-300 hover:bg-[#101722]'
+                className={`rounded-full px-2 py-1 font-mono text-[11px] transition whitespace-nowrap ${
+                  simSpeed === 2 ? 'bg-white/[0.14] text-white' : 'text-white/55 hover:text-white'
                 }`}
               >
-                <FastForward className="w-3 h-3" />
-                {simSpeed}x Speed
+                {simSpeed}x
               </button>
 
               <button
                 type="button"
                 onClick={toggleEcoMode}
-                className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-mono transition whitespace-nowrap ${
-                  ecoMode
-                    ? 'bg-[#0a1a13] text-emerald-300'
-                    : 'text-slate-300 hover:bg-[#101722]'
-                }`}
+                className="rounded-full px-2 py-1 font-mono text-[11px] text-white/55 hover:text-white transition whitespace-nowrap"
               >
-                <Zap className="w-3 h-3" />
-                {ecoMode ? 'Eco 30 FPS' : 'Perf 60 FPS'}
+                {ecoMode ? '30fps' : '60fps'}
               </button>
 
               <button
                 type="button"
                 onClick={toggleLightingMode}
-                className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-mono transition whitespace-nowrap ${
-                  lightingMode === 'full_moon'
-                    ? 'bg-amber-950/50 text-amber-200'
-                    : 'text-slate-300 hover:bg-[#101722]'
-                }`}
-                title="Switch between 12 deg South Pole shadows and Full Moon sunlight"
+                className="rounded-full px-2 py-1 text-[11px] text-white/55 hover:text-white transition whitespace-nowrap"
               >
-                <Sun className="w-3 h-3 text-amber-400" />
-                {lightingMode === 'full_moon' ? 'Full Moon Sun' : 'South Pole 12°'}
+                {lightingMode === 'full_moon' ? 'Full Sun' : '12° Sun'}
               </button>
 
               <input
@@ -561,231 +470,160 @@ export function App() {
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-mono text-slate-300 hover:bg-[#101722] hover:text-white transition whitespace-nowrap"
-                title="Load custom grayscale LOLA DEM PNG"
+                className="rounded-full px-2 py-1 text-[11px] text-white/55 hover:text-white transition whitespace-nowrap"
+                title="Load custom grayscale DEM PNG"
               >
-                <Upload className="w-3 h-3 text-slate-400" />
-                DEM PNG
+                DEM
               </button>
 
               {telemetry.isCustomDem ? (
                 <button
                   type="button"
                   onClick={resetProceduralTerrain}
-                  className="bg-amber-950/60 px-2.5 py-1.5 text-[10.5px] font-mono text-amber-200 hover:bg-amber-900/60 whitespace-nowrap"
+                  className="rounded-full px-2 py-1 text-[11px] text-amber-300 hover:text-amber-200 whitespace-nowrap"
                 >
-                  Restore South Pole
+                  Restore
                 </button>
               ) : null}
             </div>
           </div>
         </section>
 
-        {/* Right 32%: Integrated Spacecraft Avionics Rack */}
-        <aside className="flex-1 lg:w-[32%] lg:flex-none bg-[#05070b] p-2.5 overflow-y-auto flex flex-col gap-2">
-          {/* Bay 1: 128x128 Raw Grayscale Nadir Cam + Live Hazard Costmap */}
+        {/* Right 30%: Clean Editorial Instrument Sidebar (Open Space, Hairline Dividers, Zero Box Soup) */}
+        <aside className="flex-1 lg:w-[30%] lg:flex-none bg-[#07080b] px-5 py-4 overflow-y-auto flex flex-col gap-5">
           <NadirSensorPreview />
 
-          {/* Bay 2: Guidance, Target Lock & Hover Check Bay */}
-          <div className="avionics-panel rounded-[2px] p-2.5 flex flex-col gap-1.5 text-xs">
-            <div className="flex items-center justify-between border-b border-[#182130] pb-1.5">
-              <span
-                className={`inline-flex items-center rounded-[2px] border px-2 py-0.5 text-[10px] font-mono font-semibold tracking-wider ${
-                  PHASE_BADGE_STYLES[telemetry.phase]
-                }`}
-              >
-                PHASE: {PHASE_LABELS[telemetry.phase]}
-              </span>
-              {telemetry.targetLocked ? (
-                <span className="inline-flex items-center gap-1 rounded-[2px] border border-amber-500/40 bg-amber-950/50 px-1.5 py-0.5 text-[9.5px] font-mono text-amber-200">
-                  <Lock className="w-2.5 h-2.5" />
-                  TARGET LOCKED &lt;45m
-                </span>
-              ) : (
-                <span className="text-[10px] font-mono tracking-wider text-sky-300">
-                  {telemetry.divertTriggered
-                    ? 'DIVERT COMMITTED'
+          <div className="h-px bg-white/[0.06]" />
+
+          {/* Guidance Readout */}
+          <section className="flex flex-col gap-2.5">
+            <div className="flex items-baseline justify-between">
+              <h2 className="text-[11px] font-medium uppercase tracking-[0.08em] text-white/45">
+                Guidance
+              </h2>
+              <span className="text-[11px] font-mono text-white/55">
+                {telemetry.targetLocked
+                  ? HOVER_LABELS[telemetry.terminalHoverStatus]
+                  : telemetry.divertTriggered
+                    ? 'Divert Locked'
                     : autonomyEnabled
-                      ? `CONFIRM ${telemetry.visionConfirmCount}/${telemetry.visionRequiredConfirmations}`
-                      : 'TRN DISABLED'}
-                </span>
-              )}
-            </div>
-
-            <div className="flex items-center justify-between text-[11px] font-mono text-slate-300">
-              <span>
-                Target ({telemetry.targetX.toFixed(1)}, {telemetry.targetZ.toFixed(1)}) m
-              </span>
-              <span>
-                Err{' '}
-                <strong className="text-slate-50">
-                  {telemetry.distanceToTarget.toFixed(2)} m
-                </strong>
+                      ? `Confirm ${telemetry.visionConfirmCount}/${telemetry.visionRequiredConfirmations}`
+                      : 'Blind Mode'}
               </span>
             </div>
 
-            <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
-              <span>
-                Slope{' '}
-                <span
-                  className={
-                    telemetry.targetSlopeDeg < 8 ? 'text-emerald-400' : 'text-rose-400'
-                  }
-                >
-                  {telemetry.targetSlopeDeg.toFixed(1)}°
-                </span>
-              </span>
-              <span>
-                Boulder Clear{' '}
-                <span
-                  className={
-                    telemetry.targetBoulderClearanceM >= 8
-                      ? 'text-emerald-400'
-                      : 'text-rose-400'
-                  }
-                >
-                  {Number.isFinite(telemetry.targetBoulderClearanceM)
+            <div className="grid grid-cols-3 gap-x-4 gap-y-2.5">
+              <Readout label="Target" value={`${telemetry.targetX.toFixed(1)}, ${telemetry.targetZ.toFixed(1)}`} />
+              <Readout label="Error" value={`${telemetry.distanceToTarget.toFixed(1)} m`} />
+              <Readout
+                label="Slope"
+                value={`${telemetry.targetSlopeDeg.toFixed(1)}°`}
+                tone={telemetry.targetSlopeDeg < 8 ? 'neutral' : 'warn'}
+              />
+              <Readout
+                label="Clearance"
+                value={
+                  Number.isFinite(telemetry.targetBoulderClearanceM)
                     ? `${telemetry.targetBoulderClearanceM.toFixed(1)} m`
-                    : 'Clear'}
-                </span>
-              </span>
-              <span>
-                ΔV <span className="text-slate-100">{telemetry.deltaVRemaining.toFixed(0)} m/s</span>
-              </span>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-[#182130] text-[10px] font-mono">
-              <span
-                className={`rounded-[2px] border px-1.5 py-0.5 ${
-                  HOVER_STATUS_STYLES[telemetry.terminalHoverStatus]
-                }`}
-              >
-                {HOVER_STATUS_LABELS[telemetry.terminalHoverStatus]}
-              </span>
-
-              <div className="flex items-center gap-1.5">
-                {telemetry.imuDriftErrorDeg > 0.05 ? (
-                  <span className="rounded-[2px] border border-amber-500/45 bg-amber-950/60 px-1.5 py-0.5 text-amber-200">
-                    IMU BIAS {telemetry.imuDriftErrorDeg.toFixed(1)}°
-                  </span>
-                ) : null}
-
+                    : 'Clear'
+                }
+                tone={telemetry.targetBoulderClearanceM >= 8 ? 'neutral' : 'warn'}
+              />
+              <Readout label="Reach" value={`${Math.round(telemetry.reachabilityRadiusM)} m`} />
+              <div className="flex flex-col gap-0.5">
+                <span className="text-[10px] text-white/40">Auto-ATO</span>
                 <button
                   type="button"
                   onClick={toggleAutoAto}
-                  className={`rounded-[2px] border px-1.5 py-0.5 transition ${
-                    telemetry.autoAtoEnabled
-                      ? 'border-[#29384e] bg-[#0e1622] text-slate-200 hover:border-sky-400/50'
-                      : 'border-[#1f2938] bg-[#080c12] text-slate-500'
+                  className={`text-left font-mono text-[12px] font-medium transition ${
+                    telemetry.autoAtoEnabled ? 'text-white/85' : 'text-white/35'
                   }`}
-                  title="Auto-trigger Abort-to-Orbit if all sites unrecoverable or fuel critical"
                 >
-                  Auto-ATO: {telemetry.autoAtoEnabled ? 'ON' : 'OFF'}
+                  {telemetry.autoAtoEnabled ? 'Enabled' : 'Disabled'}
                 </button>
               </div>
             </div>
 
+            {telemetry.imuDriftErrorDeg > 0.05 ? (
+              <p className="text-[11px] font-mono text-amber-300/90">
+                IMU Gyro Bias · {telemetry.imuDriftErrorDeg.toFixed(1)}°
+              </p>
+            ) : null}
+
             {telemetry.phase === 'ATO' ? (
-              <div
-                className={`mt-0.5 rounded-[2px] border-l-2 border px-2.5 py-1.5 font-mono text-[10.5px] ${
-                  telemetry.atoOrbitAchieved
-                    ? 'border-emerald-500/45 border-l-emerald-400 bg-emerald-950/50 text-emerald-200'
-                    : 'border-rose-500/55 border-l-rose-400 bg-rose-950/60 text-rose-200'
+              <p
+                className={`text-[11px] font-mono ${
+                  telemetry.atoOrbitAchieved ? 'text-emerald-300' : 'text-rose-300'
                 }`}
               >
                 {telemetry.atoOrbitAchieved
-                  ? 'ATO SAFE ASCENT TRAJECTORY ESTABLISHED'
-                  : `ATO ASCENT BURN ACTIVE · ${telemetry.atoReason ?? 'ESCAPE'}`}
-              </div>
+                  ? 'ATO Safe Ascent Orbit Achieved'
+                  : `ATO Escape · ${telemetry.atoReason ?? 'Ascent'}`}
+              </p>
             ) : null}
 
-            <div className="xl:hidden text-[9.5px] font-mono text-amber-300 pt-1 border-t border-[#182130]">
-              EARTH SIGNAL DELAY: 1.28s — AUTONOMOUS MODE LOCKED
-            </div>
-
             {telemetry.landed ? (
-              <div
-                className={`mt-0.5 rounded-[2px] border border-l-2 px-2.5 py-1.5 font-mono text-[10.5px] ${
-                  telemetry.safeTouchdown
-                    ? 'border-emerald-500/45 border-l-emerald-400 bg-emerald-950/45 text-emerald-200'
-                    : 'border-rose-500/60 border-l-rose-400 bg-rose-950/60 text-rose-200'
+              <p
+                className={`text-[11px] font-mono ${
+                  telemetry.safeTouchdown ? 'text-emerald-300' : 'text-rose-300'
                 }`}
               >
                 {telemetry.safeTouchdown
-                  ? 'SAFE TOUCHDOWN CONFIRMED'
-                  : 'CRASH / HAZARD IMPACT AT SITE'}{' '}
-                · Slope {telemetry.touchdownSlopeDeg?.toFixed(1)}° · Clear{' '}
-                {telemetry.touchdownClearanceM?.toFixed(1)} m
-              </div>
+                  ? 'Safe Touchdown Confirmed'
+                  : 'Hazard Impact at Landing Site'}{' '}
+                · {telemetry.touchdownSlopeDeg?.toFixed(1)}° ·{' '}
+                {telemetry.touchdownClearanceM?.toFixed(1)} m clear
+              </p>
             ) : null}
-          </div>
+          </section>
 
-          {/* Bay 3: 6-Channel Avionics Telemetry Matrix */}
+          <div className="h-px bg-white/[0.06]" />
+
           <TelemetrySparklines telemetry={telemetry} />
 
-          {/* Bay 4: Contingency & Off-Nominal Fault Console */}
-          <div className="avionics-panel rounded-[2px] p-2.5 flex flex-col gap-1.5">
-            <div className="flex items-center justify-between border-b border-[#182130] pb-1">
-              <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
-                OFF-NOMINAL FAULT INJECTION
-              </span>
-              <span className="text-[9px] font-mono tracking-widest text-slate-600">
-                CONTINGENCY
+          <div className="h-px bg-white/[0.06]" />
+
+          {/* Minimal Borderless Fault Switches */}
+          <section className="flex flex-col gap-2.5">
+            <div className="flex items-baseline justify-between">
+              <h2 className="text-[11px] font-medium uppercase tracking-[0.08em] text-white/45">
+                Fault Injection
+              </h2>
+              <span className="font-mono text-[10px] text-white/35">
+                {activeFaultCount > 0 ? `${activeFaultCount} active` : 'Nominal'}
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-1.5 font-mono">
-              <button
-                type="button"
-                onClick={spawnSurpriseBoulderAtTarget}
+            <div className="grid grid-cols-2 gap-x-4 gap-y-2">
+              <FaultRow
+                label="Surprise Boulder"
+                active={faults.surpriseBoulderSpawned}
                 disabled={telemetry.landed}
-                className={`col-span-2 flex items-center justify-between rounded-[2px] border px-2.5 py-1.5 text-[10.5px] transition disabled:opacity-40 ${
-                  faults.surpriseBoulderSpawned
-                    ? 'border-amber-500/60 bg-amber-950/50 text-amber-200'
-                    : 'border-[#212c3c] bg-[#0a0f16] text-slate-300 hover:border-slate-500'
-                }`}
-              >
-                <span className="inline-flex items-center gap-2">
-                  <span
-                    className={`h-1.5 w-1.5 ${
-                      faults.surpriseBoulderSpawned ? 'bg-amber-400' : 'bg-slate-600'
-                    }`}
-                  />
-                  Spawn Surprise Boulder at Target
-                </span>
-                <span className="text-[9.5px] text-slate-400">
-                  {faults.surpriseBoulderSpawned ? 'ACTIVE' : 'INJECT'}
-                </span>
-              </button>
-
-              <FaultSwitch
-                label="20% Thrust Loss"
+                spanTwo
+                onClick={spawnSurpriseBoulderAtTarget}
+              />
+              <FaultRow
+                label="Thrust Loss 20%"
                 active={faults.thrustLoss20}
-                activeText="80%"
                 onClick={toggleThrustLoss20}
               />
-              <FaultSwitch
-                label="High Sensor Noise"
+              <FaultRow
+                label="Noise 4.5×"
                 active={faults.highSensorNoise}
-                activeText="4.5×σ"
                 onClick={toggleHighSensorNoise}
               />
-              <FaultSwitch
+              <FaultRow
                 label="Plume Dust <30m"
                 active={faults.plumeDustOcclusion}
-                activeText="HOLD"
-                title="Below-30 m regolith dust blowback (degrades optical contrast so GNC holds inertial target)"
                 onClick={togglePlumeDustOcclusion}
               />
-              <FaultSwitch
-                label="Gyro / IMU Drift"
+              <FaultRow
+                label="IMU Bias Drift"
                 active={faults.imuDrift}
-                activeText="+BIAS"
-                title="Inject gyroscope attitude bias & velocity drift into GNC IMU estimator"
                 onClick={toggleImuDrift}
               />
             </div>
-          </div>
+          </section>
         </aside>
       </main>
 
@@ -800,37 +638,57 @@ export function App() {
   );
 }
 
-function FaultSwitch({
+function Readout({
+  label,
+  value,
+  tone = 'neutral',
+}: {
+  label: string;
+  value: string;
+  tone?: 'neutral' | 'warn';
+}) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <span className="text-[10px] text-white/40">{label}</span>
+      <span
+        className={`font-mono text-[12px] font-medium ${
+          tone === 'warn' ? 'text-rose-300' : 'text-white/90'
+        }`}
+      >
+        {value}
+      </span>
+    </div>
+  );
+}
+
+function FaultRow({
   label,
   active,
-  activeText,
-  title,
+  disabled,
+  spanTwo,
   onClick,
 }: {
   label: string;
   active: boolean;
-  activeText: string;
-  title?: string;
+  disabled?: boolean;
+  spanTwo?: boolean;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      title={title}
-      className={`flex items-center justify-between rounded-[2px] border px-2 py-1.5 text-[10.5px] transition ${
-        active
-          ? 'border-amber-500/60 bg-amber-950/45 text-amber-200'
-          : 'border-[#212c3c] bg-[#0a0f16] text-slate-300 hover:border-slate-500'
-      }`}
+      disabled={disabled}
+      className={`flex items-center justify-between py-1 text-left text-[11px] transition disabled:opacity-35 ${
+        spanTwo ? 'col-span-2' : ''
+      } ${active ? 'text-amber-300 font-medium' : 'text-white/55 hover:text-white'}`}
     >
-      <span className="inline-flex items-center gap-1.5 truncate">
-        <span className={`h-1.5 w-1.5 shrink-0 ${active ? 'bg-amber-400' : 'bg-slate-600'}`} />
-        <span className="truncate">{label}</span>
-      </span>
-      <span className={`text-[9.5px] shrink-0 ml-1 ${active ? 'text-amber-300' : 'text-slate-500'}`}>
-        {active ? activeText : 'OFF'}
-      </span>
+      <span>{label}</span>
+      <span
+        className={`h-1.5 w-1.5 rounded-full transition ${
+          active ? 'bg-amber-400' : 'bg-white/20'
+        }`}
+      />
     </button>
   );
 }
