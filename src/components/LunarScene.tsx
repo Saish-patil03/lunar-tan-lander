@@ -90,17 +90,17 @@ function LunarTerrainMesh({
       // Conform outer perimeter smoothly to the underlying Moon sphere curvature
       // (preserving exact DEM physics elevation inside r <= 272m / 68% half-width)
       const normR = Math.hypot(x, z) / PATCH_HALF_SIZE;
-      const edgeTaper = smoothstep(0.68, 0.96, normR);
+      const edgeTaper = smoothstep(0.62, 0.96, normR);
       const sphereY = getMoonSphereHeightAt(x, z) + 0.14;
       const blendedY = demH * (1 - edgeTaper) + sphereY * edgeTaper;
       posAttr.setY(i, blendedY);
 
       const normH = (demH - terrain.minElevation) / elevSpan;
-      // Match LRO moon.jpg neutral-warm highland regolith albedo and color temperature
+      // Match LRO moon.jpg highland regolith albedo and color temperature seamlessly
       const grain =
-        Math.sin(x * 0.37 + z * 0.29) * Math.cos(x * 0.19 - z * 0.43) * 0.028;
-      const baseShade = THREE.MathUtils.clamp(0.24 + normH * 0.16 + grain, 0.18, 0.44);
-      const shade = baseShade * (1 - edgeTaper) + 0.33 * edgeTaper;
+        Math.sin(x * 0.37 + z * 0.29) * Math.cos(x * 0.19 - z * 0.43) * 0.025;
+      const baseShade = THREE.MathUtils.clamp(0.22 + normH * 0.14 + grain, 0.17, 0.38);
+      const shade = baseShade * (1 - edgeTaper) + 0.3 * edgeTaper;
       colors[i * 3] = shade * 1.03;
       colors[i * 3 + 1] = shade * 0.99;
       colors[i * 3 + 2] = shade * 0.94;
@@ -127,7 +127,7 @@ function LunarTerrainMesh({
           const u = (px + 0.5) / size;
           const dx = (u - 0.5) * 2;
           const radial = Math.hypot(dx, dz);
-          const alpha = 1 - smoothstep(0.68, 0.97, radial);
+          const alpha = 1 - smoothstep(0.62, 0.97, radial);
           const g = Math.round(THREE.MathUtils.clamp(alpha * 255, 0, 255));
           const o = (py * size + px) * 4;
           img.data[o] = g;
@@ -371,7 +371,7 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
         controls.update();
       }
     } else if (cameraMode === 'globe') {
-      camera.position.set(0, MOON_GLOBE_CENTER_Y + 600, 18400);
+      camera.position.set(0, MOON_GLOBE_CENTER_Y + 1400, 49000);
       if (controls) {
         controls.target.set(0, MOON_GLOBE_CENTER_Y, 0);
         controls.update();
@@ -625,7 +625,10 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
       </group>
 
       {/* 4K Textured 3D Moon Globe rendered continuously beneath the seamless DEM patch (visible to nadir CV too) */}
-      <FullMoonSphere onStatusChange={setMoonTextureStatus} />
+      <FullMoonSphere
+        isGlobeView={cameraMode === 'globe'}
+        onStatusChange={setMoonTextureStatus}
+      />
 
       {/* Subtle ambient fill (~0.085) keeping dark hemisphere visible like MoonDemo max(0.07, dot(...)) */}
       <ambientLight intensity={0.085} />
@@ -674,7 +677,7 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
         dampingFactor={0.08}
         maxPolarAngle={cameraMode === 'globe' ? Math.PI : Math.PI * 0.495}
         minDistance={cameraMode === 'globe' ? MOON_GLOBE_RADIUS * 1.28 : 8}
-        maxDistance={cameraMode === 'globe' ? 32000 : 3200}
+        maxDistance={cameraMode === 'globe' ? 85000 : 3200}
       />
 
       {/* Lunar Surface & Instanced Boulders (hidden visually in Full Moon globe mode, restored for nadir CV) */}
@@ -880,7 +883,7 @@ export function LunarScene() {
         dpr={dpr}
         frameloop="demand"
         shadows
-        camera={{ fov: 48, near: 0.5, far: 55000, position: [308, 612, 18] }}
+        camera={{ fov: 48, near: 0.5, far: 140000, position: [308, 612, 18] }}
         gl={{ antialias: true, powerPreference: 'low-power' }}
       >
         <SceneContent cameraMode={cameraMode} />

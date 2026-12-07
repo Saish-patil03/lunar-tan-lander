@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 
-export const MOON_GLOBE_RADIUS = 4500;
-export const MOON_GLOBE_CENTER_Y = -4505;
+export const MOON_GLOBE_RADIUS = 12000;
+export const MOON_GLOBE_CENTER_Y = -12005;
 
 export type MoonTextureStatus = 'idle' | 'loading' | 'ready' | 'error';
 
@@ -71,9 +71,9 @@ export function DeepSpaceStarfield() {
       const v = nextRand();
       const theta = 2 * Math.PI * u;
       const phi = Math.acos(2 * v - 1);
-      const r = 18000 + nextRand() * 6000;
+      const r = 70000 + nextRand() * 20000;
       positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-      positions[i * 3 + 1] = r * Math.cos(phi) - 1800;
+      positions[i * 3 + 1] = r * Math.cos(phi) - 6000;
       positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
 
       const brightness = 0.45 + nextRand() * 0.55;
@@ -103,8 +103,10 @@ export function DeepSpaceStarfield() {
  * automatic `1024x512` mobile/low-res fallback, roughness=1.0, metalness=0.0, and full GPU cleanup).
  */
 export function FullMoonSphere({
+  isGlobeView = false,
   onStatusChange,
 }: {
+  isGlobeView?: boolean;
   onStatusChange?: (status: MoonTextureStatus) => void;
 }) {
   const { gl, invalidate } = useThree();
@@ -113,8 +115,18 @@ export function FullMoonSphere({
     normalMap: THREE.Texture | null;
   }>({ colorMap: null, normalMap: null });
 
-  const geometry = useMemo(() => new THREE.SphereGeometry(MOON_GLOBE_RADIUS, 128, 128), []);
-  const normalScale = useMemo(() => new THREE.Vector2(1.45, 1.45), []);
+  // Offset phiStart slightly (-0.14 rad) so pure cratered equatorial highlands sit under +Y landing zone
+  // while iconic nearside Maria face +Z cleanly in Full Moon view
+  const geometry = useMemo(
+    () => new THREE.SphereGeometry(MOON_GLOBE_RADIUS, 128, 128, -0.14),
+    [],
+  );
+  // Subtle normal relief in close orbital/surface views avoids low-angle grazing texel speckles;
+  // full 1.35 relief when viewing the entire Moon globe from space
+  const normalScale = useMemo(
+    () => new THREE.Vector2(isGlobeView ? 1.35 : 0.16, isGlobeView ? 1.35 : 0.16),
+    [isGlobeView],
+  );
   const matRef = useRef<THREE.MeshStandardMaterial>(null);
 
   useEffect(() => () => geometry.dispose(), [geometry]);
@@ -284,16 +296,16 @@ export function CelestialEarthAndSun({
   useEffect(() => () => earthTexture.dispose(), [earthTexture]);
 
   const sunSkyPos = useMemo<[number, number, number]>(() => {
-    const v = new THREE.Vector3(...sunPosition).normalize().multiplyScalar(15500);
+    const v = new THREE.Vector3(...sunPosition).normalize().multiplyScalar(58000);
     return [v.x, v.y, v.z];
   }, [sunPosition]);
 
   return (
     <group>
       {/* Distant Earthrise above lunar horizon */}
-      <group position={[-8500, 4200, -18500]} rotation={[0.25, -0.8, 0.15]}>
+      <group position={[-22000, 10500, -48000]} rotation={[0.25, -0.8, 0.15]}>
         <mesh>
-          <sphereGeometry args={[920, 32, 24]} />
+          <sphereGeometry args={[2300, 32, 24]} />
           <meshStandardMaterial
             map={earthTexture}
             roughness={0.78}
@@ -303,7 +315,7 @@ export function CelestialEarthAndSun({
           />
         </mesh>
         <mesh scale={1.045}>
-          <sphereGeometry args={[920, 28, 20]} />
+          <sphereGeometry args={[2300, 28, 20]} />
           <meshBasicMaterial
             color="#38bdf8"
             transparent
@@ -317,11 +329,11 @@ export function CelestialEarthAndSun({
       {/* Distant Solar Photosphere & Corona */}
       <group position={sunSkyPos}>
         <mesh>
-          <sphereGeometry args={[280, 16, 12]} />
+          <sphereGeometry args={[950, 16, 12]} />
           <meshBasicMaterial color="#fffbeb" />
         </mesh>
         <mesh scale={2.1}>
-          <sphereGeometry args={[280, 16, 12]} />
+          <sphereGeometry args={[950, 16, 12]} />
           <meshBasicMaterial
             color="#fde68a"
             transparent
