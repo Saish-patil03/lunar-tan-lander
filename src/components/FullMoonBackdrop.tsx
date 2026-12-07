@@ -168,13 +168,7 @@ export function FullMoonSphere() {
       const uz = z / rLen;
 
       const { radialOffset, shade } = sampleMoonSphereSurface(ux, uy, uz);
-      // Smoothly tuck top polar cap (inside landing apron r < 1180 m) just beneath horizon skirt
-      const horizR = Math.hypot(x, z);
-      const polarTuck =
-        uy > 0 && horizR < 1260
-          ? -190 * Math.pow(1 - horizR / 1260, 2)
-          : 0;
-      const finalR = MOON_GLOBE_RADIUS + radialOffset + polarTuck;
+      const finalR = MOON_GLOBE_RADIUS + radialOffset;
 
       pos.setXYZ(i, ux * finalR, uy * finalR, uz * finalR);
       colors[i * 3] = shade * 0.98;
@@ -262,9 +256,9 @@ export function CelestialEarthAndSun({
   return (
     <group>
       {/* Distant Earthrise above lunar horizon */}
-      <group position={[-4600, 1950, -9800]} rotation={[0.25, -0.8, 0.15]}>
+      <group position={[-5800, 2900, -12500]} rotation={[0.25, -0.8, 0.15]}>
         <mesh>
-          <sphereGeometry args={[580, 32, 24]} />
+          <sphereGeometry args={[680, 32, 24]} />
           <meshStandardMaterial
             map={earthTexture}
             roughness={0.78}
@@ -275,7 +269,7 @@ export function CelestialEarthAndSun({
         </mesh>
         {/* Subtle atmospheric Rayleigh rim halo */}
         <mesh scale={1.045}>
-          <sphereGeometry args={[580, 28, 20]} />
+          <sphereGeometry args={[680, 28, 20]} />
           <meshBasicMaterial
             color="#38bdf8"
             transparent

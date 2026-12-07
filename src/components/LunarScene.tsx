@@ -20,10 +20,28 @@ import {
   CelestialEarthAndSun,
   DeepSpaceStarfield,
   FullMoonSphere,
-  MOON_GLOBE_CENTER_Y,
-  MOON_GLOBE_RADIUS,
-  sampleMoonSphereSurface,
 } from './FullMoonBackdrop';
+
+const HORIZON_CURVATURE_RADIUS = 95000;
+const HORIZON_RING_RADII = [640, 1000, 1500, 2200, 3100, 4100, 5100, 6000];
+const DISTANT_CRATERS: ReadonlyArray<{ x: number; z: number; r: number; depth: number }> = [
+  { x: -1350, z: -1150, r: 290, depth: 24 },
+  { x: 1450, z: -1650, r: 360, depth: 30 },
+  { x: -2450, z: 980, r: 420, depth: 34 },
+  { x: 2250, z: 1420, r: 340, depth: 26 },
+  { x: -820, z: 1850, r: 260, depth: 22 },
+  { x: 960, z: -980, r: 190, depth: 18 },
+  { x: -3400, z: -2600, r: 510, depth: 40 },
+  { x: 3600, z: -2800, r: 480, depth: 36 },
+  { x: 3900, z: 2400, r: 520, depth: 38 },
+  { x: -3950, z: 2700, r: 490, depth: 35 },
+  { x: 110, z: -3100, r: 440, depth: 32 },
+  { x: -220, z: 3400, r: 460, depth: 34 },
+  { x: -4900, z: -650, r: 540, depth: 42 },
+  { x: 4850, z: 320, r: 500, depth: 38 },
+  { x: 2100, z: -4300, r: 470, depth: 35 },
+  { x: -2150, z: 4250, r: 450, depth: 33 },
+];
 
 function computeSunPosition(elevDeg: number, azDeg: number, dist: number): [number, number, number] {
   const el = (elevDeg * Math.PI) / 180;
@@ -84,10 +102,8 @@ function LunarTerrainMesh({
   }, [terrain, terrainVersion]);
 
   const skirtGeometry = useMemo(() => {
-    // 3-ring cratered horizon collar connecting the 800m x 800m plateau smoothly onto
-    // the R=3000m Full Moon sphere centered at (0, -3035, 0):
-    // Ring 1 (r=680m): flat cratered regolith plain (<2 deg) for clean nadir CV borders
-    // Ring 2 (r=980m) & Ring 3 (r=1320m): curve down onto Moon sphere with mare/crater relief
+    // Indexed 8-ring planetary horizon skirt extending seamlessly from the 800m x 800m
+    // crater/boulder plateau out to a 6,000m radius with subtle lunar relief & planetary curvature.
     const N = TERRAIN_GRID_SIZE;
     const half = TERRAIN_WORLD_SIZE * 0.5;
     const cell = TERRAIN_WORLD_SIZE / (N - 1);
@@ -99,101 +115,124 @@ function LunarTerrainMesh({
     for (let iz = N - 2; iz >= 1; iz--) ring.push({ ix: 0, iz });
 
     const count = ring.length;
-    const vertsPerSeg = 18; // 3 rings * 2 tris * 3 verts
-    const positions = new Float32Array(count * vertsPerSeg * 3);
-    const colors = new Float32Array(count * vertsPerSeg * 3);
+    const ringTotal = 1 + HORIZON_RING_RADII.length;
+    const vertCount = count * ringTotal;
+    const positions = new Float32Array(vertCount * 3);
+    const colors = new Float32Array(vertCount * 3);
+    const indices = new Uint32Array(count * (ringTotal - 1) * 6);
 
     const elevSpan = Math.max(1, terrain.maxElevation - terrain.minElevation);
     const edgeColor = (h: number) => {
       const normH = (h - terrain.minElevation) / elevSpan;
-      return THREE.MathUtils.clamp(0.32 + normH * 0.28, 0.26, 0.56);
+      return THREE.MathUtils.clamp(0.32 + normH * 0.28, 0.24, 0.58);
     };
 
-    const writeVert = (vIdx: number, x: number, y: number, z: number, shade: number) => {
-      const o = vIdx * 3;
-      positions[o] = x;
-      positions[o + 1] = y;
-      positions[o + 2] = z;
-      colors[o] = shade * 0.99;
-      colors[o + 1] = shade * 1.0;
-      colors[o + 2] = shade * 1.03;
-    };
+    const sampleDistantHorizon = (px: number, pz: number, rad: number, baseH: number, baseShade: number) => {
+      const dBeyond = Math.max(0, rad - 620);
+      const reliefBlend = THREE.MathUtils.clamp(dBeyond / 750, 0, 1);
 
-    const sampleHorizonRing = (ux: number, uz: number, rad: number, heightBlend: number) => {
-      const px = ux * rad;
-      const pz = uz * rad;
-      const localUndulation =
-        Math.sin(px * 0.011 + pz * 0.008) * 1.8 +
-        Math.cos(px * 0.023 - pz * 0.019) * 1.1;
-      const ySph =
-        Math.sqrt(Math.max(0, MOON_GLOBE_RADIUS * MOON_GLOBE_RADIUS - rad * rad)) +
-        MOON_GLOBE_CENTER_Y;
-      const dy = ySph - MOON_GLOBE_CENTER_Y;
-      const invR = 1 / MOON_GLOBE_RADIUS;
-      const surf = sampleMoonSphereSurface(px * invR, dy * invR, pz * invR);
-      const yFlat = -4 + localUndulation;
-      const ySphereCratered = ySph + surf.radialOffset * 0.45 - 8;
-      const y = THREE.MathUtils.lerp(yFlat, ySphereCratered, heightBlend);
-      const shade = THREE.MathUtils.lerp(0.35 + localUndulation * 0.012, surf.shade, heightBlend);
-      return { x: px, y, z: pz, shade: THREE.MathUtils.clamp(shade, 0.2, 0.65) };
+      // Gentle rolling maria & distant highlands
+      const hills =
+        Math.sin(px * 0.0026 + pz * 0.0019) * 18 +
+        Math.cos(px * 0.0054 - pz * 0.0048) * 9 +
+        Math.sin(px * 0.0115 - pz * 0.0092) * 3.5;
+
+      let craterDisp = 0;
+      let craterShadeOffset = 0;
+      for (let ci = 0; ci < DISTANT_CRATERS.length; ci++) {
+        const c = DISTANT_CRATERS[ci];
+        const d = Math.hypot(px - c.x, pz - c.z);
+        const u = d / c.r;
+        if (u < 1.35) {
+          if (u < 0.85) {
+            const t = u / 0.85;
+            craterDisp -= c.depth * (1 - t * t);
+            craterShadeOffset -= 0.045 * (1 - t);
+          } else {
+            const t = (u - 0.85) / 0.5;
+            const rim = Math.sin((1 - t) * Math.PI);
+            craterDisp += c.depth * 0.25 * rim;
+            craterShadeOffset += 0.065 * rim;
+          }
+        }
+      }
+
+      // Realistic gentle downward planetary curvature (~2.8 deg drop across 6,000m limb)
+      const curvDrop = -(dBeyond * dBeyond) / (2 * HORIZON_CURVATURE_RADIUS);
+      const innerApronY = -2.2 + Math.sin(px * 0.011 + pz * 0.008) * 1.1;
+      const anchorY = THREE.MathUtils.lerp(baseH * 0.65 - 1.5, innerApronY, 0.72);
+      const y = anchorY * (1 - reliefBlend) + (-3 + hills + craterDisp) * reliefBlend + curvDrop;
+
+      const mareWave = Math.sin(px * 0.0014 - pz * 0.0011) * 0.055;
+      const fine = Math.sin(px * 0.032 + pz * 0.027) * 0.02;
+      const limbDarken =
+        rad > 5100 ? THREE.MathUtils.lerp(1, 0.78, (rad - 5100) / 900) : 1;
+      const rawShade =
+        THREE.MathUtils.lerp(baseShade, 0.35 + mareWave + craterShadeOffset + fine, 0.3 + 0.7 * reliefBlend) *
+        limbDarken;
+
+      return { y, shade: THREE.MathUtils.clamp(rawShade, 0.18, 0.62) };
     };
 
     for (let i = 0; i < count; i++) {
       const curr = ring[i];
-      const next = ring[(i + 1) % count];
-
       const x0 = -half + curr.ix * cell;
       const z0 = -half + curr.iz * cell;
       const h0 = terrain.heights[curr.iz * N + curr.ix];
       const s0 = edgeColor(h0);
-      const l0 = Math.hypot(x0, z0) || 1;
-      const ux0 = x0 / l0;
-      const uz0 = z0 / l0;
+      const len = Math.hypot(x0, z0) || 1;
+      const ux = x0 / len;
+      const uz = z0 / len;
 
-      const x1 = -half + next.ix * cell;
-      const z1 = -half + next.iz * cell;
-      const h1 = terrain.heights[next.iz * N + next.ix];
-      const s1 = edgeColor(h1);
-      const l1 = Math.hypot(x1, z1) || 1;
-      const ux1 = x1 / l1;
-      const uz1 = z1 / l1;
+      // Ring 0: exact perimeter match with 800x800 terrain
+      positions[i * 3] = x0;
+      positions[i * 3 + 1] = h0;
+      positions[i * 3 + 2] = z0;
+      colors[i * 3] = s0 * 0.99;
+      colors[i * 3 + 1] = s0;
+      colors[i * 3 + 2] = s0 * 1.03;
 
-      const r1_0 = sampleHorizonRing(ux0, uz0, 680, 0.0);
-      const r1_1 = sampleHorizonRing(ux1, uz1, 680, 0.0);
-      const r2_0 = sampleHorizonRing(ux0, uz0, 980, 0.55);
-      const r2_1 = sampleHorizonRing(ux1, uz1, 980, 0.55);
-      const r3_0 = sampleHorizonRing(ux0, uz0, 1340, 1.0);
-      const r3_1 = sampleHorizonRing(ux1, uz1, 1340, 1.0);
+      // Rings 1..8: seamless extension out to 6,000m planetary horizon
+      for (let r = 0; r < HORIZON_RING_RADII.length; r++) {
+        const rad = HORIZON_RING_RADII[r];
+        const px = ux * rad;
+        const pz = uz * rad;
+        const pt = sampleDistantHorizon(px, pz, rad, h0, s0);
+        const vIdx = (r + 1) * count + i;
+        positions[vIdx * 3] = px;
+        positions[vIdx * 3 + 1] = pt.y;
+        positions[vIdx * 3 + 2] = pz;
+        colors[vIdx * 3] = pt.shade * 0.99;
+        colors[vIdx * 3 + 1] = pt.shade;
+        colors[vIdx * 3 + 2] = pt.shade * 1.03;
+      }
+    }
 
-      const base = i * vertsPerSeg;
-      // Ring 1: Square perimeter -> 680m cratered plain
-      writeVert(base + 0, x0, h0, z0, s0);
-      writeVert(base + 1, x1, h1, z1, s1);
-      writeVert(base + 2, r1_0.x, r1_0.y, r1_0.z, r1_0.shade);
-      writeVert(base + 3, x1, h1, z1, s1);
-      writeVert(base + 4, r1_1.x, r1_1.y, r1_1.z, r1_1.shade);
-      writeVert(base + 5, r1_0.x, r1_0.y, r1_0.z, r1_0.shade);
+    let idxPtr = 0;
+    for (let r = 0; r < HORIZON_RING_RADII.length; r++) {
+      const innerBase = r * count;
+      const outerBase = (r + 1) * count;
+      for (let i = 0; i < count; i++) {
+        const next = (i + 1) % count;
+        const v00 = innerBase + i;
+        const v01 = innerBase + next;
+        const v10 = outerBase + i;
+        const v11 = outerBase + next;
 
-      // Ring 2: 680m -> 980m gentle planetary roll-off
-      writeVert(base + 6, r1_0.x, r1_0.y, r1_0.z, r1_0.shade);
-      writeVert(base + 7, r1_1.x, r1_1.y, r1_1.z, r1_1.shade);
-      writeVert(base + 8, r2_0.x, r2_0.y, r2_0.z, r2_0.shade);
-      writeVert(base + 9, r1_1.x, r1_1.y, r1_1.z, r1_1.shade);
-      writeVert(base + 10, r2_1.x, r2_1.y, r2_1.z, r2_1.shade);
-      writeVert(base + 11, r2_0.x, r2_0.y, r2_0.z, r2_0.shade);
+        indices[idxPtr++] = v00;
+        indices[idxPtr++] = v01;
+        indices[idxPtr++] = v10;
 
-      // Ring 3: 980m -> 1340m locking cleanly onto Full Moon sphere
-      writeVert(base + 12, r2_0.x, r2_0.y, r2_0.z, r2_0.shade);
-      writeVert(base + 13, r2_1.x, r2_1.y, r2_1.z, r2_1.shade);
-      writeVert(base + 14, r3_0.x, r3_0.y, r3_0.z, r3_0.shade);
-      writeVert(base + 15, r2_1.x, r2_1.y, r2_1.z, r2_1.shade);
-      writeVert(base + 16, r3_1.x, r3_1.y, r3_1.z, r3_1.shade);
-      writeVert(base + 17, r3_0.x, r3_0.y, r3_0.z, r3_0.shade);
+        indices[idxPtr++] = v01;
+        indices[idxPtr++] = v11;
+        indices[idxPtr++] = v10;
+      }
     }
 
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setIndex(new THREE.BufferAttribute(indices, 1));
     geo.computeVertexNormals();
     geo.computeBoundingSphere();
     return geo;
@@ -309,10 +348,13 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
   const plumeCoreRef = useRef<THREE.Group>(null);
   const rcsPuffRefs = useRef<(THREE.Mesh | null)[]>([]);
   const overlaysGroupRef = useRef<THREE.Group>(null);
+  const surfaceGroupRef = useRef<THREE.Group>(null);
   const celestialGroupRef = useRef<THREE.Group>(null);
   const orbitalBeaconRef = useRef<THREE.Group>(null);
   const origMarkerRef = useRef<THREE.Group>(null);
   const safeTargetRef = useRef<THREE.Group>(null);
+  const padCamPosRef = useRef(new THREE.Vector3(21, 7, 21.5));
+  const desiredPadPosScratch = useMemo(() => new THREE.Vector3(), []);
 
   const nadirSensor = useMemo(() => new NadirCameraSensor(), []);
   useEffect(() => () => nadirSensor.dispose(), [nadirSensor]);
@@ -370,15 +412,20 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
     prevLanderPosRef.current.set(landerPos.x, landerPos.y, landerPos.z);
 
     if (cameraMode === 'chase') {
-      camera.position.set(landerPos.x + 24, landerPos.y + 38, landerPos.z + 44);
+      camera.position.set(landerPos.x + 28, landerPos.y + 12, landerPos.z + 18);
       if (controls) {
-        controls.target.set(landerPos.x, Math.max(0, landerPos.y - 16), landerPos.z);
+        const groundY = buf.terrain.getElevation(landerPos.x, landerPos.z);
+        controls.target.set(
+          landerPos.x - 4,
+          Math.max(groundY, landerPos.y - 6),
+          landerPos.z,
+        );
         controls.update();
       }
     } else if (cameraMode === 'overview') {
-      camera.position.set(460, 380, 620);
+      camera.position.set(185, 225, 275);
       if (controls) {
-        controls.target.set(0, -10, 0);
+        controls.target.set(35, 20, 0);
         controls.update();
       }
     } else if (cameraMode === 'globe') {
@@ -388,14 +435,12 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
         controls.update();
       }
     } else if (cameraMode === 'pad') {
-      const tx = buf.gnc.target.x;
-      const tz = buf.gnc.target.z;
-      const ty = buf.terrain.getElevation(tx, tz);
-      camera.position.set(tx + 28, ty + 5.5, tz + 34);
-      if (controls) {
-        controls.target.set(landerPos.x, landerPos.y, landerPos.z);
-        controls.update();
-      }
+      const padX = buf.gnc.target.x + 21;
+      const padZ = buf.gnc.target.z + 21.5;
+      const padY = buf.terrain.getElevation(padX, padZ) + 7;
+      padCamPosRef.current.set(padX, padY, padZ);
+      camera.position.copy(padCamPosRef.current);
+      camera.lookAt(landerPos.x, landerPos.y + 1.2, landerPos.z);
     } else if (cameraMode === 'onboard') {
       scratchOnboardQuat.set(
         buf.lander.quaternion.x,
@@ -547,9 +592,15 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
         controlsRef.current.update();
       }
       prevLanderPosRef.current.set(lander.position.x, lander.position.y, lander.position.z);
-    } else if (cameraMode === 'pad' && controlsRef.current) {
-      controlsRef.current.target.set(lander.position.x, lander.position.y, lander.position.z);
-      controlsRef.current.update();
+    } else if (cameraMode === 'pad') {
+      // Anchor ~30m horizontally from active target at getElevation(x, z) + 7m, panning smoothly on divert
+      const padX = gnc.target.x + 21;
+      const padZ = gnc.target.z + 21.5;
+      const padY = terrain.getElevation(padX, padZ) + 7;
+      desiredPadPosScratch.set(padX, padY, padZ);
+      padCamPosRef.current.lerp(desiredPadPosScratch, 0.08);
+      camera.position.copy(padCamPosRef.current);
+      camera.lookAt(lander.position.x, lander.position.y + 1.2, lander.position.z);
     } else if (cameraMode === 'onboard') {
       scratchOnboardQuat.set(
         lander.quaternion.x,
@@ -580,6 +631,12 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
     if (overlaysGroupRef.current) hidden.push(overlaysGroupRef.current);
     if (celestialGroupRef.current) hidden.push(celestialGroupRef.current);
 
+    // Ensure high-detail lunar plateau is visible during offscreen nadir capture even in Full Moon globe mode
+    const wasGlobeMode = cameraMode === 'globe';
+    if (wasGlobeMode && surfaceGroupRef.current) {
+      surfaceGroupRef.current.visible = true;
+    }
+
     const noiseMultiplier = buf.faults.highSensorNoise ? 4.5 : 1.0;
     const frame = nadirSensor.captureIfDue(
       gl,
@@ -591,6 +648,9 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
       forceCapture,
       noiseMultiplier,
     );
+    if (wasGlobeMode && surfaceGroupRef.current) {
+      surfaceGroupRef.current.visible = false;
+    }
     if (frame) {
       publishNadirFrame(frame);
     }
@@ -600,10 +660,10 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
     <>
       <color attach="background" args={['#02040a']} />
 
-      {/* Full Moon Sphere, Deep-Space Starfield, Earthrise & Visible Sun (hidden from nadir CV sensor) */}
+      {/* Deep-Space Starfield, Earthrise & Visible Sun; 3D Moon sphere only in Full Moon mode */}
       <group ref={celestialGroupRef}>
         <DeepSpaceStarfield />
-        <FullMoonSphere />
+        {cameraMode === 'globe' ? <FullMoonSphere /> : null}
         <CelestialEarthAndSun sunPosition={activeSunPos} />
       </group>
 
@@ -640,21 +700,19 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
       <OrbitControls
         ref={controlsRef}
         makeDefault
-        enabled={cameraMode !== 'onboard'}
+        enabled={cameraMode === 'chase' || cameraMode === 'overview' || cameraMode === 'globe'}
         enableDamping
         dampingFactor={0.08}
-        maxPolarAngle={
-          cameraMode === 'globe' || cameraMode === 'overview'
-            ? Math.PI
-            : Math.PI * 0.495
-        }
+        maxPolarAngle={cameraMode === 'globe' ? Math.PI : Math.PI * 0.495}
         minDistance={8}
-        maxDistance={16000}
+        maxDistance={cameraMode === 'globe' ? 16000 : 2400}
       />
 
-      {/* Lunar Surface & Instanced Boulders */}
-      <LunarTerrainMesh terrain={activeTerrain} terrainVersion={terrainVersion} />
-      <InstancedBoulders terrain={activeTerrain} terrainVersion={terrainVersion} />
+      {/* Lunar Surface & Instanced Boulders (hidden visually in Full Moon globe mode, restored for nadir CV) */}
+      <group ref={surfaceGroupRef} visible={cameraMode !== 'globe'}>
+        <LunarTerrainMesh terrain={activeTerrain} terrainVersion={terrainVersion} />
+        <InstancedBoulders terrain={activeTerrain} terrainVersion={terrainVersion} />
+      </group>
 
       {/* Procedural Gold-Foil Lunar Lander (Footpad contact plane at local y = 0) */}
       <group ref={landerGroupRef} position={[280, 600, 0]}>
@@ -795,8 +853,8 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
       <group ref={overlaysGroupRef}>
         <primitive object={trajectoryLine} />
 
-        {/* Orbital Telemetry Beacon visible in Full Moon Globe / Orbital Overview */}
-        {(cameraMode === 'globe' || cameraMode === 'overview') && (
+        {/* Orbital Telemetry Beacon visible in Full Moon globe mode */}
+        {cameraMode === 'globe' && (
           <group ref={orbitalBeaconRef}>
             <mesh rotation={[-Math.PI / 2, 0, 0]}>
               <ringGeometry args={[55, 80, 32]} />
@@ -852,7 +910,7 @@ export function LunarScene() {
         dpr={dpr}
         frameloop="demand"
         shadows
-        camera={{ fov: 48, near: 0.5, far: 35000, position: [314, 618, 44] }}
+        camera={{ fov: 48, near: 0.5, far: 35000, position: [308, 612, 18] }}
         gl={{ antialias: true, powerPreference: 'low-power' }}
       >
         <SceneContent cameraMode={cameraMode} />
