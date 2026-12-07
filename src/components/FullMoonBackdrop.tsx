@@ -3,7 +3,7 @@ import { useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 
 export const MOON_GLOBE_RADIUS = 12000;
-export const MOON_GLOBE_CENTER_Y = -12005;
+export const MOON_GLOBE_CENTER_Y = -12003;
 
 export type MoonTextureStatus = 'idle' | 'loading' | 'ready' | 'error';
 
@@ -128,6 +128,37 @@ export function FullMoonSphere({
     [isGlobeView],
   );
   const matRef = useRef<THREE.MeshStandardMaterial>(null);
+  const maskUniformRef = useRef({ value: isGlobeView ? 0.0 : 292.0 });
+
+  useEffect(() => {
+    maskUniformRef.current.value = isGlobeView ? 0.0 : 292.0;
+    invalidate();
+  }, [isGlobeView, invalidate]);
+
+  const handleBeforeCompile = useMemo(
+    () => (shader: THREE.WebGLProgramParametersWithUniforms) => {
+      shader.uniforms.uMaskRadius = maskUniformRef.current;
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nvarying vec2 vMoonWorldXZ;',
+        )
+        .replace(
+          '#include <project_vertex>',
+          '#include <project_vertex>\nvec4 moonWorldPos = modelMatrix * vec4(transformed, 1.0);\nvMoonWorldXZ = moonWorldPos.xz;',
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nuniform float uMaskRadius;\nvarying vec2 vMoonWorldXZ;',
+        )
+        .replace(
+          '#include <clipping_planes_fragment>',
+          '#include <clipping_planes_fragment>\nif (uMaskRadius > 0.5 && length(vMoonWorldXZ) < uMaskRadius) { discard; }',
+        );
+    },
+    [],
+  );
 
   useEffect(() => () => geometry.dispose(), [geometry]);
 
@@ -236,6 +267,8 @@ export function FullMoonSphere({
         normalScale={normalScale}
         roughness={1.0}
         metalness={0.0}
+        onBeforeCompile={handleBeforeCompile}
+        customProgramCacheKey={() => 'moon-globe-mask-v1'}
       />
     </mesh>
   );

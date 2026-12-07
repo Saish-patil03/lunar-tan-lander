@@ -46,6 +46,22 @@ function getMoonSphereHeightAt(x: number, z: number): number {
   return Math.sqrt(Math.max(0, maxRSq - rSq)) + MOON_GLOBE_CENTER_Y;
 }
 
+/** Conform outer DEM perimeter to Moon sphere curvature and lift deep bowls cleanly clear of the sphere outside r=240m. */
+function computeBlendedSurfacePoint(
+  x: number,
+  z: number,
+  demH: number,
+): { y: number; edgeTaper: number; normR: number } {
+  const normR = Math.hypot(x, z) / PATCH_HALF_SIZE;
+  const sphereY = getMoonSphereHeightAt(x, z) + 0.14;
+  const minFloorT = smoothstep(0.6, 0.73, normR);
+  const flooredH =
+    demH * (1 - minFloorT) + Math.max(demH, sphereY + 0.25) * minFloorT;
+  const edgeTaper = smoothstep(0.68, 0.96, normR);
+  const y = flooredH * (1 - edgeTaper) + sphereY * edgeTaper;
+  return { y, edgeTaper, normR };
+}
+
 function computeSunPosition(elevDeg: number, azDeg: number, dist: number): [number, number, number] {
   const el = (elevDeg * Math.PI) / 180;
   const az = (azDeg * Math.PI) / 180;
@@ -88,11 +104,8 @@ function LunarTerrainMesh({
       const demH = terrain.heights[i];
 
       // Conform outer perimeter smoothly to the underlying Moon sphere curvature
-      // (preserving exact DEM physics elevation inside r <= 272m / 68% half-width)
-      const normR = Math.hypot(x, z) / PATCH_HALF_SIZE;
-      const edgeTaper = smoothstep(0.62, 0.96, normR);
-      const sphereY = getMoonSphereHeightAt(x, z) + 0.14;
-      const blendedY = demH * (1 - edgeTaper) + sphereY * edgeTaper;
+      // (preserving exact DEM physics elevation inside r <= 240m / 60% half-width)
+      const { y: blendedY, edgeTaper } = computeBlendedSurfacePoint(x, z, demH);
       posAttr.setY(i, blendedY);
 
       const normH = (demH - terrain.minElevation) / elevSpan;
@@ -127,7 +140,7 @@ function LunarTerrainMesh({
           const u = (px + 0.5) / size;
           const dx = (u - 0.5) * 2;
           const radial = Math.hypot(dx, dz);
-          const alpha = 1 - smoothstep(0.62, 0.97, radial);
+          const alpha = 1 - smoothstep(0.75, 0.97, radial);
           const g = Math.round(THREE.MathUtils.clamp(alpha * 255, 0, 255));
           const o = (py * size + px) * 4;
           img.data[o] = g;
@@ -201,10 +214,8 @@ function InstancedBoulders({
     const dummy = new THREE.Object3D();
     for (let i = 0; i < terrain.boulders.length; i++) {
       const b = terrain.boulders[i];
-      const normR = Math.hypot(b.x, b.z) / PATCH_HALF_SIZE;
-      const edgeTaper = smoothstep(0.68, 0.96, normR);
+      const { y: bY, normR } = computeBlendedSurfacePoint(b.x, b.z, b.y);
       const fadeScale = 1 - smoothstep(0.84, 0.96, normR);
-      const bY = b.y * (1 - edgeTaper) + (getMoonSphereHeightAt(b.x, b.z) + 0.14) * edgeTaper;
 
       dummy.position.set(b.x, bY, b.z);
       dummy.rotation.set(b.rotationX, b.rotationY, 0);
