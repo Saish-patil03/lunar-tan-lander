@@ -65,6 +65,8 @@ export function App() {
   const autonomyEnabled = useSimStore((s) => s.autonomyEnabled);
   const cameraMode = useSimStore((s) => s.cameraMode);
   const lightingMode = useSimStore((s) => s.lightingMode);
+  const lunarPhaseDeg = useSimStore((s) => s.lunarPhaseDeg);
+  const phaseOrbiting = useSimStore((s) => s.phaseOrbiting);
   const demError = useSimStore((s) => s.demError);
   const faults = useSimStore((s) => s.faults);
   const telemetry = useSimStore((s) => s.telemetry);
@@ -79,6 +81,8 @@ export function App() {
   const toggleAutonomy = useSimStore((s) => s.toggleAutonomy);
   const setCameraMode = useSimStore((s) => s.setCameraMode);
   const toggleLightingMode = useSimStore((s) => s.toggleLightingMode);
+  const setLunarPhaseDeg = useSimStore((s) => s.setLunarPhaseDeg);
+  const togglePhaseOrbiting = useSimStore((s) => s.togglePhaseOrbiting);
   const resetSimulation = useSimStore((s) => s.resetSimulation);
   const randomizeTerrainSeed = useSimStore((s) => s.randomizeTerrainSeed);
   const resetProceduralTerrain = useSimStore((s) => s.resetProceduralTerrain);
@@ -205,23 +209,56 @@ export function App() {
         <section className="relative flex-1 lg:w-[68%] lg:flex-none min-h-[380px] border-b lg:border-b-0 lg:border-r border-slate-800">
           <LunarScene />
 
-          {/* Top-Left Camera Switcher */}
-          <div className="absolute top-3 left-3 flex flex-wrap items-center gap-1 rounded-lg border border-slate-800/90 bg-slate-950/80 p-1 backdrop-blur">
-            <Camera className="w-3.5 h-3.5 text-cyan-400 mx-1.5" />
-            {CAMERA_MODES.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => setCameraMode(m.id)}
-                className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
-                  cameraMode === m.id
-                    ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40'
-                    : 'text-slate-300 hover:bg-slate-800/80'
-                }`}
-              >
-                {m.label}
-              </button>
-            ))}
+          {/* Top-Left Camera Switcher + Full Moon Phase Control */}
+          <div className="absolute top-3 left-3 flex flex-col items-start gap-2">
+            <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-800/90 bg-slate-950/80 p-1 backdrop-blur">
+              <Camera className="w-3.5 h-3.5 text-cyan-400 mx-1.5" />
+              {CAMERA_MODES.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setCameraMode(m.id)}
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
+                    cameraMode === m.id
+                      ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40'
+                      : 'text-slate-300 hover:bg-slate-800/80'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+
+            {cameraMode === 'globe' ? (
+              <div className="flex items-center gap-2 rounded-lg border border-slate-800/90 bg-slate-950/85 px-2.5 py-1.5 text-[11px] backdrop-blur">
+                <button
+                  type="button"
+                  onClick={togglePhaseOrbiting}
+                  className={`rounded px-2 py-0.5 font-mono font-semibold transition ${
+                    phaseOrbiting
+                      ? 'bg-amber-400/20 text-amber-200 border border-amber-400/40'
+                      : 'bg-slate-800 text-slate-300 border border-slate-700'
+                  }`}
+                >
+                  {phaseOrbiting ? 'Sun Orbit ON' : 'Hold Phase'}
+                </button>
+                <label className="flex items-center gap-1.5 text-slate-300 font-mono">
+                  <span className="text-[10px] text-slate-400">PHASE</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={360}
+                    step={1}
+                    value={Math.round(lunarPhaseDeg)}
+                    onChange={(e) => setLunarPhaseDeg(Number(e.target.value))}
+                    className="w-24 accent-amber-400 cursor-pointer"
+                  />
+                  <span className="w-8 text-right text-amber-200">
+                    {Math.round(lunarPhaseDeg)}°
+                  </span>
+                </label>
+              </div>
+            ) : null}
           </div>
 
           {/* Top-Right Autonomy Toggle & Target Legend */}

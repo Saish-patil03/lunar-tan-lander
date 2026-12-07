@@ -100,6 +100,8 @@ export interface SimTransientBuffer {
   lastTelemetryPublishMs: number;
   autonomyEnabled: boolean;
   simSpeed: 1 | 2;
+  lunarPhaseDeg: number;
+  phaseOrbiting: boolean;
   faults: FaultInjectionState;
   forceSensorRefresh: boolean;
   history: TelemetrySample[];
@@ -216,6 +218,8 @@ function createFreshTransient(
     lastTelemetryPublishMs: 0,
     autonomyEnabled,
     simSpeed,
+    lunarPhaseDeg: prev ? prev.lunarPhaseDeg : 22,
+    phaseOrbiting: prev ? prev.phaseOrbiting : true,
     faults: {
       thrustLoss20: false,
       highSensorNoise: false,
@@ -297,6 +301,9 @@ export interface SimStore {
   simSpeed: 1 | 2;
   cameraMode: CameraViewMode;
   lightingMode: LightingMode;
+  lunarPhaseDeg: number;
+  phaseOrbiting: boolean;
+  moonTextureStatus: 'idle' | 'loading' | 'ready' | 'error';
   terrainVersion: number;
   demError: string | null;
   faults: FaultInjectionState;
@@ -313,6 +320,9 @@ export interface SimStore {
   setAutonomyEnabled: (enabled: boolean) => void;
   setCameraMode: (mode: CameraViewMode) => void;
   toggleLightingMode: () => void;
+  setLunarPhaseDeg: (deg: number) => void;
+  togglePhaseOrbiting: () => void;
+  setMoonTextureStatus: (status: 'idle' | 'loading' | 'ready' | 'error') => void;
   resetSimulation: () => void;
   randomizeTerrainSeed: () => void;
   resetProceduralTerrain: () => void;
@@ -334,6 +344,9 @@ export const useSimStore = create<SimStore>((set, get) => ({
   simSpeed: 1,
   cameraMode: 'chase',
   lightingMode: 'south_pole',
+  lunarPhaseDeg: 22,
+  phaseOrbiting: true,
+  moonTextureStatus: 'idle',
   terrainVersion: 0,
   demError: null,
   faults: { ...simTransientRef.current.faults },
@@ -410,6 +423,27 @@ export const useSimStore = create<SimStore>((set, get) => ({
     buf.forceSensorRefresh = true;
     buf.invalidateScene?.();
   },
+
+  setLunarPhaseDeg: (deg) => {
+    const wrapped = ((deg % 360) + 360) % 360;
+    simTransientRef.current.lunarPhaseDeg = wrapped;
+    simTransientRef.current.phaseOrbiting = false;
+    set({ lunarPhaseDeg: wrapped, phaseOrbiting: false });
+    simTransientRef.current.invalidateScene?.();
+  },
+
+  togglePhaseOrbiting: () =>
+    set((state) => {
+      const next = !state.phaseOrbiting;
+      simTransientRef.current.phaseOrbiting = next;
+      const syncedDeg = Math.round(simTransientRef.current.lunarPhaseDeg);
+      if (next) {
+        simTransientRef.current.invalidateScene?.();
+      }
+      return { phaseOrbiting: next, lunarPhaseDeg: syncedDeg };
+    }),
+
+  setMoonTextureStatus: (moonTextureStatus) => set({ moonTextureStatus }),
 
   resetSimulation: () => {
     visionClientSingleton?.reset();

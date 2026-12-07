@@ -20,7 +20,17 @@ import {
   CelestialEarthAndSun,
   DeepSpaceStarfield,
   FullMoonSphere,
+  MOON_GLOBE_CENTER_Y,
+  MOON_GLOBE_RADIUS,
+  StarfieldSkybox,
 } from './FullMoonBackdrop';
+
+const BLACK_VOID_COLOR = new THREE.Color('#02040a');
+
+function computeGlobeSunPosition(phaseDeg: number): [number, number, number] {
+  const rad = (phaseDeg * Math.PI) / 180;
+  return [-9000 * Math.sin(rad), 900, 9000 * Math.cos(rad)];
+}
 
 const HORIZON_CURVATURE_RADIUS = 95000;
 const HORIZON_RING_RADII = [640, 1000, 1500, 2200, 3100, 4100, 5100, 6000];
@@ -338,10 +348,20 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
   const { gl, scene, camera, invalidate } = useThree();
   const terrainVersion = useSimStore((s) => s.terrainVersion);
   const lightingMode = useSimStore((s) => s.lightingMode);
+  const ecoMode = useSimStore((s) => s.ecoMode);
+  const lunarPhaseDeg = useSimStore((s) => s.lunarPhaseDeg);
+  const phaseOrbiting = useSimStore((s) => s.phaseOrbiting);
+  const setMoonTextureStatus = useSimStore((s) => s.setMoonTextureStatus);
   const activeTerrain = simTransientRef.current.terrain;
-  const activeSunPos = lightingMode === 'full_moon' ? FULL_MOON_SUN : SOUTH_POLE_SUN;
+  const activeSunPos: [number, number, number] =
+    cameraMode === 'globe'
+      ? computeGlobeSunPosition(lunarPhaseDeg)
+      : lightingMode === 'full_moon'
+        ? FULL_MOON_SUN
+        : SOUTH_POLE_SUN;
 
   const controlsRef = useRef<OrbitControlsImpl>(null);
+  const sunLightRef = useRef<THREE.DirectionalLight>(null);
   const landerGroupRef = useRef<THREE.Group>(null);
   const gimbalGroupRef = useRef<THREE.Group>(null);
   const plumeOuterRef = useRef<THREE.Group>(null);
@@ -396,7 +416,24 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
     invalidate();
   }, [terrainVersion, nadirSensor, invalidate]);
 
-  // Apply camera presets when user switches mode
+  // Low-heat throttled tick for orbiting Sun in Full Moon globe mode (respects Eco 30 FPS / Perf 60 FPS)
+  useEffect(() => {
+    if (cameraMode !== 'globe' || !phaseOrbiting) return;
+    let rafId = 0;
+    let lastTick = performance.now();
+    const minIntervalMs = ecoMode ? 1000 / 30 : 1000 / 60;
+    const step = (now: number) => {
+      if (now - lastTick >= minIntervalMs) {
+        lastTick = now;
+        invalidate();
+      }
+      rafId = requestAnimationFrame(step);
+    };
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, [cameraMode, phaseOrbiting, ecoMode, invalidate]);
+
+  // Apply camera presets & dynamic FOV when user switches mode
   const prevLanderPosRef = useRef(new THREE.Vector3(280, 600, 0));
   const scratchOnboardQuat = useMemo(() => new THREE.Quaternion(), []);
   const scratchTiltDown = useMemo(
@@ -410,6 +447,13 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
     const buf = simTransientRef.current;
     const landerPos = buf.lander.position;
     prevLanderPosRef.current.set(landerPos.x, landerPos.y, landerPos.z);
+
+    const persp = camera as THREE.PerspectiveCamera;
+    const targetFov = cameraMode === 'globe' ? 35 : 48;
+    if (persp.isPerspectiveCamera && persp.fov !== targetFov) {
+      persp.fov = targetFov;
+      persp.updateProjectionMatrix();
+    }
 
     if (cameraMode === 'chase') {
       camera.position.set(landerPos.x + 28, landerPos.y + 12, landerPos.z + 18);
@@ -429,9 +473,9 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
         controls.update();
       }
     } else if (cameraMode === 'globe') {
-      camera.position.set(4100, 950, 7200);
+      camera.position.set(0, MOON_GLOBE_CENTER_Y + 420, 12200);
       if (controls) {
-        controls.target.set(0, -2450, 0);
+        controls.target.set(0, MOON_GLOBE_CENTER_Y, 0);
         controls.update();
       }
     } else if (cameraMode === 'pad') {
@@ -462,11 +506,23 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
   // Transient scratch vectors
   const deltaVec = useMemo(() => new THREE.Vector3(), []);
 
-  useFrame(() => {
+  useFrame((_state, delta) => {
     const buf = simTransientRef.current;
     const lander = buf.lander;
     const gnc = buf.gnc;
     const terrain = buf.terrain;
+
+    // Orbit solar DirectionalLight in Full Moon mode (0.1 rad/s matching MoonDemo)
+    if (cameraMode === 'globe' && buf.phaseOrbiting && sunLightRef.current) {
+      const dt = Math.min(delta, 0.1);
+      buf.lunarPhaseDeg = (buf.lunarPhaseDeg + dt * ((0.1 * 180) / Math.PI)) % 360;
+      const rad = (buf.lunarPhaseDeg * Math.PI) / 180;
+      sunLightRef.current.position.set(
+        -9000 * Math.sin(rad),
+        900,
+        9000 * Math.cos(rad),
+      );
+    }
 
     // 1. Update 3D Lander Pose (decoupled from React)
     const landerGroup = landerGroupRef.current;
@@ -631,11 +687,13 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
     if (overlaysGroupRef.current) hidden.push(overlaysGroupRef.current);
     if (celestialGroupRef.current) hidden.push(celestialGroupRef.current);
 
-    // Ensure high-detail lunar plateau is visible during offscreen nadir capture even in Full Moon globe mode
+    // Ensure high-detail lunar plateau is visible and starfield skybox doesn't enter nadir frame
     const wasGlobeMode = cameraMode === 'globe';
     if (wasGlobeMode && surfaceGroupRef.current) {
       surfaceGroupRef.current.visible = true;
     }
+    const prevBg = scene.background;
+    scene.background = BLACK_VOID_COLOR;
 
     const noiseMultiplier = buf.faults.highSensorNoise ? 4.5 : 1.0;
     const frame = nadirSensor.captureIfDue(
@@ -648,6 +706,7 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
       forceCapture,
       noiseMultiplier,
     );
+    scene.background = prevBg;
     if (wasGlobeMode && surfaceGroupRef.current) {
       surfaceGroupRef.current.visible = false;
     }
@@ -660,26 +719,35 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
     <>
       <color attach="background" args={['#02040a']} />
 
-      {/* Deep-Space Starfield, Earthrise & Visible Sun; 3D Moon sphere only in Full Moon mode */}
+      {/* Modernized Starfield Cubemap Skybox, 4K Textured Moon Sphere (globe only) & Earthrise */}
       <group ref={celestialGroupRef}>
+        <StarfieldSkybox />
         <DeepSpaceStarfield />
-        {cameraMode === 'globe' ? <FullMoonSphere /> : null}
+        {cameraMode === 'globe' ? (
+          <FullMoonSphere onStatusChange={setMoonTextureStatus} />
+        ) : null}
         <CelestialEarthAndSun sunPosition={activeSunPos} />
       </group>
 
-      {/* Dual Lighting Mode: 12 deg South Pole shadows or bright Full Moon sunlit phase */}
-      <hemisphereLight
-        args={[
-          lightingMode === 'full_moon' ? '#e2e8f0' : '#94a3b8',
-          lightingMode === 'full_moon' ? '#475569' : '#0f172a',
-          lightingMode === 'full_moon' ? 0.72 : 0.22,
-        ]}
-      />
+      {/* Subtle ambient fill (~0.085) keeping dark hemisphere visible like MoonDemo max(0.07, dot(...)) */}
+      <ambientLight intensity={0.085} />
+
+      {cameraMode !== 'globe' ? (
+        <hemisphereLight
+          args={[
+            lightingMode === 'full_moon' ? '#e2e8f0' : '#94a3b8',
+            lightingMode === 'full_moon' ? '#475569' : '#0f172a',
+            lightingMode === 'full_moon' ? 0.65 : 0.16,
+          ]}
+        />
+      ) : null}
+
       <directionalLight
+        ref={sunLightRef}
         position={activeSunPos}
-        intensity={lightingMode === 'full_moon' ? 3.3 : 2.6}
-        color={lightingMode === 'full_moon' ? '#fffdf5' : '#fff7e6'}
-        castShadow
+        intensity={cameraMode === 'globe' ? 3.1 : lightingMode === 'full_moon' ? 3.3 : 2.6}
+        color={lightingMode === 'full_moon' || cameraMode === 'globe' ? '#fffdf5' : '#fff7e6'}
+        castShadow={cameraMode !== 'globe'}
         shadow-mapSize-width={1536}
         shadow-mapSize-height={1536}
         shadow-camera-left={-220}
@@ -690,12 +758,15 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
         shadow-camera-far={1250}
         shadow-bias={-0.0005}
       />
-      {/* Shadowless Earthshine / limb bounce light so full 3D Moon sphere stays clearly defined */}
-      <directionalLight
-        position={[-1800, -1200, 4800]}
-        intensity={lightingMode === 'full_moon' ? 0.85 : 0.18}
-        color="#cbd5e1"
-      />
+
+      {/* Shadowless subtle bounce fill only on close landing views */}
+      {cameraMode !== 'globe' ? (
+        <directionalLight
+          position={[-1800, -1200, 4800]}
+          intensity={lightingMode === 'full_moon' ? 0.8 : 0.14}
+          color="#cbd5e1"
+        />
+      ) : null}
 
       <OrbitControls
         ref={controlsRef}
@@ -704,8 +775,8 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
         enableDamping
         dampingFactor={0.08}
         maxPolarAngle={cameraMode === 'globe' ? Math.PI : Math.PI * 0.495}
-        minDistance={8}
-        maxDistance={cameraMode === 'globe' ? 16000 : 2400}
+        minDistance={cameraMode === 'globe' ? MOON_GLOBE_RADIUS * 1.32 : 8}
+        maxDistance={cameraMode === 'globe' ? 24000 : 2400}
       />
 
       {/* Lunar Surface & Instanced Boulders (hidden visually in Full Moon globe mode, restored for nadir CV) */}
@@ -902,6 +973,7 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
 
 export function LunarScene() {
   const cameraMode = useSimStore((s) => s.cameraMode);
+  const moonTextureStatus = useSimStore((s) => s.moonTextureStatus);
   const [dpr] = useState(() => getCappedPixelRatio());
 
   return (
@@ -910,11 +982,16 @@ export function LunarScene() {
         dpr={dpr}
         frameloop="demand"
         shadows
-        camera={{ fov: 48, near: 0.5, far: 35000, position: [308, 612, 18] }}
+        camera={{ fov: 48, near: 0.5, far: 45000, position: [308, 612, 18] }}
         gl={{ antialias: true, powerPreference: 'low-power' }}
       >
         <SceneContent cameraMode={cameraMode} />
       </Canvas>
+      {cameraMode === 'globe' && moonTextureStatus === 'loading' ? (
+        <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 rounded-lg border border-cyan-500/35 bg-slate-950/85 px-3 py-1 text-[11px] font-mono text-cyan-200 backdrop-blur">
+          Loading 4K Lunar Maps...
+        </div>
+      ) : null}
     </div>
   );
 }

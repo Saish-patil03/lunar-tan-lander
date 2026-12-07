@@ -1,115 +1,64 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 
 export const MOON_GLOBE_RADIUS = 3000;
 export const MOON_GLOBE_CENTER_Y = -3035;
 
-/** Deterministic pseudo-noise helpers for cratered mare/highland procedural shading. */
-function hash3(x: number, y: number, z: number): number {
-  const s = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453;
-  return s - Math.floor(s);
-}
+export type MoonTextureStatus = 'idle' | 'loading' | 'ready' | 'error';
 
-function fbm3(x: number, y: number, z: number): number {
-  let sum = 0;
-  let amp = 0.5;
-  let freq = 1.8;
-  for (let o = 0; o < 4; o++) {
-    const nx = x * freq;
-    const ny = y * freq;
-    const nz = z * freq;
-    const n =
-      Math.sin(nx * 2.1 + Math.cos(ny * 1.7)) *
-      Math.cos(nz * 2.3 - Math.sin(nx * 1.3)) *
-      0.5 +
-      0.5;
-    sum += n * amp;
-    amp *= 0.5;
-    freq *= 2.05;
-  }
-  return sum;
-}
+/**
+ * Loads the 6-face starfield cubemap from `/assets/starfield/` onto `scene.background`
+ * using modern `THREE.CubeTextureLoader` (`SRGBColorSpace`) with full disposal on unmount.
+ */
+export function StarfieldSkybox() {
+  const { scene, invalidate } = useThree();
 
-const MACRO_CRATERS: ReadonlyArray<{
-  dir: [number, number, number];
-  angRadius: number;
-  depth: number;
-  brightRays?: boolean;
-}> = [
-  { dir: [0.38, 0.72, 0.58], angRadius: 0.24, depth: 34, brightRays: true },
-  { dir: [-0.52, 0.65, 0.55], angRadius: 0.19, depth: 28 },
-  { dir: [0.68, 0.28, -0.67], angRadius: 0.28, depth: 42, brightRays: true },
-  { dir: [-0.71, -0.25, 0.66], angRadius: 0.32, depth: 48 },
-  { dir: [0.15, -0.58, 0.80], angRadius: 0.22, depth: 36, brightRays: true },
-  { dir: [-0.28, 0.44, -0.85], angRadius: 0.26, depth: 38 },
-  { dir: [0.85, -0.18, 0.49], angRadius: 0.18, depth: 26 },
-  { dir: [-0.88, 0.12, -0.45], angRadius: 0.21, depth: 32 },
-  { dir: [0.10, -0.82, -0.56], angRadius: 0.30, depth: 44 },
-  { dir: [-0.42, -0.68, -0.60], angRadius: 0.25, depth: 35, brightRays: true },
-  { dir: [0.55, 0.52, -0.65], angRadius: 0.16, depth: 24 },
-  { dir: [0.22, 0.56, 0.80], angRadius: 0.15, depth: 22 },
-  { dir: [-0.62, 0.50, -0.60], angRadius: 0.17, depth: 25 },
-  { dir: [0.44, -0.42, 0.79], angRadius: 0.20, depth: 30 },
-];
+  useEffect(() => {
+    let cancelled = false;
+    let loadedCube: THREE.CubeTexture | null = null;
+    const prevBg = scene.background;
 
-/** Evaluates normalized spherical lunar displacement and regolith/maria shading at unit direction (ux, uy, uz). */
-export function sampleMoonSphereSurface(
-  ux: number,
-  uy: number,
-  uz: number,
-): { radialOffset: number; shade: number } {
-  // Large-scale mare basins (darker basalt lowlands) vs bright highlands
-  const mareField =
-    fbm3(ux + 1.4, uy - 0.7, uz + 2.1) +
-    0.25 * Math.sin(ux * 3.1 - uz * 2.4) * Math.cos(uy * 2.7 + 0.5);
-  const isMare = mareField < 0.54;
-  let shade = isMare
-    ? 0.22 + (mareField / 0.54) * 0.16
-    : 0.40 + ((mareField - 0.54) / 0.65) * 0.26;
-  let disp = isMare ? -14 : 10;
-
-  // Deterministic medium craters across sphere
-  for (let i = 0; i < MACRO_CRATERS.length; i++) {
-    const c = MACRO_CRATERS[i];
-    const dot = THREE.MathUtils.clamp(
-      ux * c.dir[0] + uy * c.dir[1] + uz * c.dir[2],
-      -1,
-      1,
+    const loader = new THREE.CubeTextureLoader();
+    loader.setPath('/assets/starfield/');
+    // CubeTextureLoader face order: [+X, -X, +Y, -Y, +Z, -Z]
+    loader.load(
+      ['right.png', 'left.png', 'top.png', 'bottom.png', 'front.png', 'back.png'],
+      (cubeTex) => {
+        if (cancelled) {
+          cubeTex.dispose();
+          return;
+        }
+        cubeTex.colorSpace = THREE.SRGBColorSpace;
+        loadedCube = cubeTex;
+        scene.background = cubeTex;
+        invalidate();
+      },
+      undefined,
+      () => {
+        // Silently keep deep-space fallback color + procedural points if offline/missing
+      },
     );
-    const ang = Math.acos(dot);
-    const u = ang / c.angRadius;
-    if (u < 1.35) {
-      if (u < 0.88) {
-        const t = u / 0.88;
-        disp -= c.depth * (1 - t * t);
-        shade -= 0.045 * (1 - t);
-      } else {
-        const t = (u - 0.88) / 0.47;
-        const rim = Math.sin((1 - t) * Math.PI) * 0.35;
-        disp += c.depth * 0.24 * rim;
-        shade += 0.08 * rim;
-      }
-      if (c.brightRays && u >= 0.85 && u < 1.35) {
-        const ray = 0.5 + 0.5 * Math.sin(Math.atan2(ux - c.dir[0], uz - c.dir[2]) * 11 + i);
-        shade += 0.055 * ray * (1 - (u - 0.85) / 0.5);
-      }
-    }
-  }
 
-  // Subtle fine grain
-  const grain = (hash3(ux * 17, uy * 17, uz * 17) - 0.5) * 0.04;
-  return {
-    radialOffset: disp,
-    shade: THREE.MathUtils.clamp(shade + grain, 0.16, 0.72),
-  };
+    return () => {
+      cancelled = true;
+      if (loadedCube && scene.background === loadedCube) {
+        scene.background = prevBg instanceof THREE.Color ? prevBg : new THREE.Color('#02040a');
+      }
+      loadedCube?.dispose();
+    };
+  }, [scene, invalidate]);
+
+  return null;
 }
 
 /**
- * Full 360-degree multi-magnitude deep-space starfield surrounding the spherical Moon.
+ * Full 360-degree multi-magnitude deep-space starfield points layer (subtle depth overlay
+ * and instant star backdrop while cube skybox tiles finish streaming).
  */
 export function DeepSpaceStarfield() {
   const geometry = useMemo(() => {
-    const count = 1800;
+    const count = 1400;
     const positions = new Float32Array(count * 3);
     const colors = new Float32Array(count * 3);
     let s = 13379;
@@ -122,12 +71,12 @@ export function DeepSpaceStarfield() {
       const v = nextRand();
       const theta = 2 * Math.PI * u;
       const phi = Math.acos(2 * v - 1);
-      const r = 15000 + nextRand() * 5000;
+      const r = 18000 + nextRand() * 6000;
       positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
       positions[i * 3 + 1] = r * Math.cos(phi) - 1800;
       positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
 
-      const brightness = 0.5 + nextRand() * 0.5;
+      const brightness = 0.45 + nextRand() * 0.55;
       const tint = nextRand();
       colors[i * 3] = brightness * (tint > 0.7 ? 1.0 : 0.86);
       colors[i * 3 + 1] = brightness * (tint < 0.25 ? 0.92 : 0.95);
@@ -143,49 +92,132 @@ export function DeepSpaceStarfield() {
 
   return (
     <points geometry={geometry} frustumCulled={false}>
-      <pointsMaterial vertexColors size={2.2} sizeAttenuation={false} />
+      <pointsMaterial vertexColors size={2.0} sizeAttenuation={false} />
     </points>
   );
 }
 
 /**
- * Full 3D Spherical Moon Globe sitting cleanly beneath the 800m x 800m high-res landing plateau.
- * Visible in Orbital Overview / Moon Globe view and curving realistically down beyond the horizon.
+ * Modernized Full 3D Moon Globe (`SphereGeometry(R, 96, 64)` with `MeshStandardMaterial`
+ * driving 4K lunar color map (`SRGBColorSpace`) + 4K tangent-space normal map in linear space,
+ * automatic `1024x512` mobile/low-res fallback, roughness=1.0, metalness=0.0, and full GPU cleanup).
  */
-export function FullMoonSphere() {
-  const geometry = useMemo(() => {
-    const geo = new THREE.SphereGeometry(MOON_GLOBE_RADIUS, 96, 64);
-    const pos = geo.attributes.position as THREE.BufferAttribute;
-    const colors = new Float32Array(pos.count * 3);
+export function FullMoonSphere({
+  onStatusChange,
+}: {
+  onStatusChange?: (status: MoonTextureStatus) => void;
+}) {
+  const { gl, invalidate } = useThree();
+  const [maps, setMaps] = useState<{
+    colorMap: THREE.Texture | null;
+    normalMap: THREE.Texture | null;
+  }>({ colorMap: null, normalMap: null });
 
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const y = pos.getY(i);
-      const z = pos.getZ(i);
-      const rLen = Math.hypot(x, y, z) || 1;
-      const ux = x / rLen;
-      const uy = y / rLen;
-      const uz = z / rLen;
-
-      const { radialOffset, shade } = sampleMoonSphereSurface(ux, uy, uz);
-      const finalR = MOON_GLOBE_RADIUS + radialOffset;
-
-      pos.setXYZ(i, ux * finalR, uy * finalR, uz * finalR);
-      colors[i * 3] = shade * 0.98;
-      colors[i * 3 + 1] = shade * 0.99;
-      colors[i * 3 + 2] = shade * 1.03;
-    }
-
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geo.computeVertexNormals();
-    return geo;
-  }, []);
+  const geometry = useMemo(() => new THREE.SphereGeometry(MOON_GLOBE_RADIUS, 96, 64), []);
+  const normalScale = useMemo(() => new THREE.Vector2(1.15, 1.15), []);
+  const matRef = useRef<THREE.MeshStandardMaterial>(null);
 
   useEffect(() => () => geometry.dispose(), [geometry]);
 
+  useEffect(() => {
+    let cancelled = false;
+    let colorTex: THREE.Texture | null = null;
+    let normTex: THREE.Texture | null = null;
+
+    const useLowResFallback =
+      (typeof window !== 'undefined' && window.innerWidth < 768) ||
+      gl.capabilities.maxTextureSize < 4096;
+
+    const colorUrl = useLowResFallback ? '/assets/moon1024x512.jpg' : '/assets/moon.jpg';
+    const normalUrl = useLowResFallback ? '/assets/normal1024x512.jpg' : '/assets/normal.jpg';
+
+    onStatusChange?.('loading');
+    const loader = new THREE.TextureLoader();
+    const maxAniso = Math.min(4, gl.capabilities.getMaxAnisotropy());
+    let loadedCount = 0;
+
+    const handleLoaded = () => {
+      loadedCount++;
+      if (loadedCount === 2 && !cancelled && colorTex && normTex) {
+        setMaps({ colorMap: colorTex, normalMap: normTex });
+        onStatusChange?.('ready');
+        invalidate();
+      }
+    };
+
+    const handleError = () => {
+      if (!cancelled) {
+        onStatusChange?.('error');
+        invalidate();
+      }
+    };
+
+    loader.load(
+      colorUrl,
+      (tex) => {
+        if (cancelled) {
+          tex.dispose();
+          return;
+        }
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = maxAniso;
+        tex.needsUpdate = true;
+        colorTex = tex;
+        handleLoaded();
+      },
+      undefined,
+      handleError,
+    );
+
+    loader.load(
+      normalUrl,
+      (tex) => {
+        if (cancelled) {
+          tex.dispose();
+          return;
+        }
+        // Explicitly preserve linear space for tangent-space normal vectors
+        tex.colorSpace = THREE.NoColorSpace;
+        tex.anisotropy = maxAniso;
+        tex.needsUpdate = true;
+        normTex = tex;
+        handleLoaded();
+      },
+      undefined,
+      handleError,
+    );
+
+    return () => {
+      cancelled = true;
+      colorTex?.dispose();
+      normTex?.dispose();
+      onStatusChange?.('idle');
+    };
+  }, [gl, invalidate, onStatusChange]);
+
+  useEffect(() => {
+    const mat = matRef.current;
+    return () => {
+      mat?.dispose();
+    };
+  }, []);
+
   return (
-    <mesh position={[0, MOON_GLOBE_CENTER_Y, 0]} geometry={geometry} receiveShadow>
-      <meshStandardMaterial vertexColors roughness={0.95} metalness={0.03} />
+    <mesh
+      position={[0, MOON_GLOBE_CENTER_Y, 0]}
+      rotation={[0, -Math.PI * 0.5, 0]}
+      geometry={geometry}
+      receiveShadow
+    >
+      <meshStandardMaterial
+        ref={matRef}
+        color={maps.colorMap ? '#ffffff' : '#64748b'}
+        map={maps.colorMap}
+        normalMap={maps.normalMap}
+        normalScale={normalScale}
+        roughness={1.0}
+        metalness={0.0}
+      />
     </mesh>
   );
 }
@@ -204,7 +236,6 @@ export function CelestialEarthAndSun({
     canvas.height = 128;
     const ctx = canvas.getContext('2d');
     if (ctx) {
-      // Deep ocean backdrop
       const grad = ctx.createLinearGradient(0, 0, 0, 128);
       grad.addColorStop(0, '#dbeafe');
       grad.addColorStop(0.12, '#0c4a6e');
@@ -214,7 +245,6 @@ export function CelestialEarthAndSun({
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, 256, 128);
 
-      // Stylized landmasses
       ctx.fillStyle = '#3f7d4c';
       const blobs = [
         [52, 46, 26, 18],
@@ -230,7 +260,6 @@ export function CelestialEarthAndSun({
         ctx.fill();
       }
 
-      // Swirling atmospheric cloud bands
       ctx.fillStyle = 'rgba(248, 250, 252, 0.58)';
       for (let i = 0; i < 18; i++) {
         const cx = ((i * 47) % 240) + 8;
@@ -247,9 +276,8 @@ export function CelestialEarthAndSun({
 
   useEffect(() => () => earthTexture.dispose(), [earthTexture]);
 
-  // Scale distant visible solar disc far beyond star radius in direction of active sunlight
   const sunSkyPos = useMemo<[number, number, number]>(() => {
-    const v = new THREE.Vector3(...sunPosition).normalize().multiplyScalar(12500);
+    const v = new THREE.Vector3(...sunPosition).normalize().multiplyScalar(15500);
     return [v.x, v.y, v.z];
   }, [sunPosition]);
 
@@ -267,7 +295,6 @@ export function CelestialEarthAndSun({
             emissiveIntensity={0.22}
           />
         </mesh>
-        {/* Subtle atmospheric Rayleigh rim halo */}
         <mesh scale={1.045}>
           <sphereGeometry args={[680, 28, 20]} />
           <meshBasicMaterial
