@@ -136,6 +136,7 @@ export interface VisionTargetDecision {
   confidence: number;
   divertTriggered: boolean;
   currentTargetSafe: boolean;
+  currentTargetHazard?: boolean;
   currentTargetInView?: boolean;
   safePixelCount?: number;
   opticalOccluded?: boolean;
@@ -466,13 +467,15 @@ export function integrateVisionDecision(
   }
 
   // 15 m Terminal Hover Footpad Re-Verification Check (temporary close-range unlock inside <= 20 m)
+  // Only triggers hover lateral hop on genuine boulders/steep hazards (>10 deg), avoiding false jitter on safe slopes
   if (
     gncState.vision.autonomyEnabled &&
     gncState.phase === 'TERMINAL_DESCENT' &&
     gncState.terminalHoverStatus === 'HOVER_CHECKING' &&
     agl <= 20
   ) {
-    if (decision.currentTargetSafe) {
+    const footpadSafe = !(decision.currentTargetHazard ?? !decision.currentTargetSafe);
+    if (footpadSafe) {
       return {
         ...gncState,
         dustOccluded: false,
@@ -1128,12 +1131,12 @@ export function stepGnc(
       azCmd = 0.85 * (vzDes - lander.velocity.z);
 
       const hoverElapsed = lander.time - (terminalHoverStartTime ?? lander.time);
-      const vyDes = clamp((15.5 - alt) * 0.55, -0.35, 0.5);
+      const vyDes = clamp((16.0 - alt) * 0.55, -0.35, 0.55);
       const vyErr = vyDes - lander.velocity.y;
       vyIntegral = clamp(vyIntegral + vyErr * 0.018, -0.6, 1.2);
       ayCmd = 2.2 * vyErr + 1.4 * vyIntegral;
 
-      if ((horizDist <= 0.75 && horizSpeed <= 0.3) || hoverElapsed >= 7.0) {
+      if ((horizDist <= 0.65 && horizSpeed <= 0.25) || (hoverElapsed >= 11.0 && horizSpeed <= 0.45)) {
         terminalHoverStatus = 'VERIFIED';
       }
     } else {

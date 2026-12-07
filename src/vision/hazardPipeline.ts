@@ -51,6 +51,7 @@ export interface VisionOutput {
   confidence: number;
   divertTriggered: boolean;
   currentTargetSafe: boolean;
+  currentTargetHazard: boolean;
   currentTargetInView: boolean;
   safePixelCount: number;
   hazardPixelCount: number;
@@ -565,6 +566,11 @@ export function analyzeNadirFrame(input: VisionInput): VisionOutput {
     !rawHazard[currentTargetIdx] &&
     currentTargetDistToHazardM >= effectiveSafetyM &&
     slopeDeg[currentTargetIdx] <= MARGINAL_SLOPE_DEG;
+  const currentTargetHazard =
+    !currentTargetInView ||
+    rawHazard[currentTargetIdx] === 1 ||
+    currentTargetDistToHazardM < Math.min(3.5, effectiveSafetyM) ||
+    slopeDeg[currentTargetIdx] > MAX_SLOPE_HAZARD_DEG;
 
   const hasSafeCandidate = bestScore > 0;
   const safeX = hasSafeCandidate ? worldX[bestIdx] : input.currentTarget.x;
@@ -641,6 +647,7 @@ export function analyzeNadirFrame(input: VisionInput): VisionOutput {
     confidence,
     divertTriggered: opticalOccluded ? false : divertTriggered,
     currentTargetSafe: opticalOccluded ? true : currentTargetSafe,
+    currentTargetHazard: opticalOccluded ? false : currentTargetHazard,
     currentTargetInView,
     safePixelCount,
     hazardPixelCount,
