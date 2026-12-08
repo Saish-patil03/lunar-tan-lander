@@ -373,6 +373,7 @@ export interface SimStore {
   togglePhaseOrbiting: () => void;
   setMoonTextureStatus: (status: 'idle' | 'loading' | 'ready' | 'error') => void;
   resetSimulation: () => void;
+  setTerrainSeed: (seed: number) => void;
   randomizeTerrainSeed: () => void;
   resetProceduralTerrain: () => void;
   loadCustomDemFile: (file: File) => Promise<void>;
@@ -586,11 +587,10 @@ export const useSimStore = create<SimStore>((set, get) => ({
     fresh.invalidateScene?.();
   },
 
-  randomizeTerrainSeed: () => {
+  setTerrainSeed: (seed: number) => {
     visionClientSingleton?.reset();
     const prevBuf = simTransientRef.current;
-    const nextSeed = (prevBuf.terrain.seed + 7919 + Math.floor(Math.random() * 10000)) >>> 0;
-    const terrain = generateLunarTerrain(nextSeed);
+    const terrain = generateLunarTerrain(seed >>> 0);
     const fresh = createFreshTransient(terrain, prevBuf);
     simTransientRef.current = fresh;
     set((state) => ({
@@ -608,6 +608,12 @@ export const useSimStore = create<SimStore>((set, get) => ({
       ),
     }));
     fresh.invalidateScene?.();
+  },
+
+  randomizeTerrainSeed: () => {
+    const prevSeed = simTransientRef.current.terrain.seed;
+    const nextSeed = (prevSeed + 7919 + Math.floor(Math.random() * 10000)) >>> 0;
+    get().setTerrainSeed(nextSeed);
   },
 
   resetProceduralTerrain: () => {

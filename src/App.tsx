@@ -1,12 +1,23 @@
-import { ChangeEvent, useEffect, useRef } from 'react';
-import { Pause, Play, RotateCcw } from 'lucide-react';
+import { ChangeEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronRight, Pause, Play, RotateCcw } from 'lucide-react';
 import { CameraViewMode, useSimStore } from './state/simStore';
 import { DEFAULT_LANDER_PARAMS } from './sim/physics';
 import { LunarScene } from './components/LunarScene';
+import { EarthLaunchPhase } from './components/EarthLaunchPhase';
+import { LunarOrbitSitePhase, TliTransferPhase } from './components/OrbitalTransferPhases';
 import { NadirSensorPreview } from './components/NadirSensorPreview';
 import { TelemetrySparklines } from './components/TelemetrySparklines';
 import { FlightReadinessModal } from './components/FlightReadinessModal';
 import { GncPhase, TerminalHoverStatus } from './sim/gnc';
+
+type MissionPhaseId = 'launch' | 'tli' | 'llo' | 'landing';
+
+const MISSION_PHASES: { id: MissionPhaseId; label: string }[] = [
+  { id: 'launch', label: '1. Earth Launch' },
+  { id: 'tli', label: '2. TLI Transfer' },
+  { id: 'llo', label: '3. Lunar Orbit & Pick Site' },
+  { id: 'landing', label: '4. TRN Lunar Landing' },
+];
 
 const PHASE_LABELS: Record<GncPhase, string> = {
   BRAKING: 'Braking',
@@ -94,9 +105,47 @@ export function App() {
   const advanceSimulationFrame = useSimStore((s) => s.advanceSimulationFrame);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [missionPhase, setMissionPhase] = useState<MissionPhaseId>('launch');
+  const [completedPhases, setCompletedPhases] = useState<Record<MissionPhaseId, boolean>>({
+    launch: false,
+    tli: false,
+    llo: false,
+    landing: false,
+  });
+
+  const setSimRunning = useSimStore((s) => s.setRunning);
+
+  const switchMissionPhase = useCallback(
+    (next: MissionPhaseId) => {
+      if (next !== 'landing') {
+        setSimRunning(false);
+      }
+      setMissionPhase(next);
+    },
+    [setSimRunning],
+  );
+
+  const markLeoAchieved = useCallback(() => {
+    setCompletedPhases((p) => (p.launch ? p : { ...p, launch: true }));
+  }, []);
+
+  const proceedLaunchToTli = useCallback(() => {
+    setCompletedPhases((p) => ({ ...p, launch: true }));
+    switchMissionPhase('tli');
+  }, [switchMissionPhase]);
+
+  const proceedTliToLlo = useCallback(() => {
+    setCompletedPhases((p) => ({ ...p, tli: true }));
+    switchMissionPhase('llo');
+  }, [switchMissionPhase]);
+
+  const proceedLloToLanding = useCallback(() => {
+    setCompletedPhases((p) => ({ ...p, llo: true }));
+    switchMissionPhase('landing');
+  }, [switchMissionPhase]);
 
   useEffect(() => {
-    if (!running) return;
+    if (!running || missionPhase !== 'landing') return;
 
     let rafId = 0;
     let lastMs = performance.now();
@@ -113,10 +162,10 @@ export function App() {
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [running, ecoMode, advanceSimulationFrame]);
+  }, [running, ecoMode, missionPhase, advanceSimulationFrame]);
 
   useEffect(() => {
-    if (telemetry.controlMode !== 'manual' || telemetry.landed) return;
+    if (missionPhase !== 'landing' || telemetry.controlMode !== 'manual' || telemetry.landed) return;
     const onKeyDown = (ev: KeyboardEvent) => {
       const cmd = useSimStore.getState().telemetry.manualCommand;
       const key = ev.key.toLowerCase();
@@ -142,7 +191,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [telemetry.controlMode, telemetry.landed, setManualCommand]);
+  }, [missionPhase, telemetry.controlMode, telemetry.landed, setManualCommand]);
 
   const handleDemUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -162,60 +211,103 @@ export function App() {
 
   return (
     <div className="h-screen w-screen overflow-hidden bg-[#050608] text-white/90 flex flex-col">
-      {/* Ultra-Minimal Top Bar */}
-      <header className="shrink-0 h-11 border-b border-white/[0.06] bg-[#06070a] px-4 flex items-center justify-between gap-4">
+      {/* Top Mission Stepper Navigation Bar */}
+      <header className="shrink-0 h-11 border-b border-white/[0.06] bg-[#06070a] px-4 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          <span className="text-[13px] font-semibold tracking-tight text-white">
+          <span className="text-[13px] font-semibold tracking-tight text-white shrink-0">
             Lunar-TRN
           </span>
-          <span className="text-white/20">·</span>
-          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-white/85">
-            <span className={`h-1.5 w-1.5 rounded-full ${PHASE_DOT_COLOR[telemetry.phase]}`} />
-            {PHASE_LABELS[telemetry.phase]}
-          </span>
-          <span className="font-mono text-[11px] text-white/55">
-            T+{telemetry.time.toFixed(1)}s
-          </span>
-          <span className="hidden md:inline font-mono text-[11px] text-white/40">
-            Seed {telemetry.terrainSeed}
-          </span>
+          <span className="text-white/15 hidden sm:inline">|</span>
+
+          <nav
+            aria-label="Mission Phases"
+            className="flex items-center gap-1 overflow-x-auto [&::-webkit-scrollbar]:hidden"
+          >
+            {MISSION_PHASES.map((phase, idx) => {
+              const active = missionPhase === phase.id;
+              const done = completedPhases[phase.id] || (phase.id === 'landing' && Boolean(telemetry.safeTouchdown));
+              return (
+                <div key={phase.id} className="flex items-center gap-1 shrink-0">
+                  {idx > 0 ? (
+                    <ChevronRight className="w-3 h-3 text-white/25 shrink-0" />
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => switchMissionPhase(phase.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition whitespace-nowrap ${
+                      active
+                        ? 'bg-white/[0.15] text-white ring-1 ring-white/[0.16]'
+                        : done
+                          ? 'text-emerald-300/85 hover:bg-white/[0.06] hover:text-emerald-200'
+                          : 'text-white/50 hover:bg-white/[0.06] hover:text-white/85'
+                    }`}
+                  >
+                    {done && !active ? (
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                    ) : null}
+                    {phase.label}
+                  </button>
+                </div>
+              );
+            })}
+          </nav>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
-          <span className="hidden lg:inline font-mono text-[11px] text-white/45">
-            1.28s delay · Autonomous
-          </span>
+        <div className="flex items-center gap-2.5 shrink-0">
+          {missionPhase === 'landing' ? (
+            <>
+              <button
+                type="button"
+                onClick={runMonteCarloVerification}
+                disabled={mcRunning}
+                className="rounded-full bg-white/[0.07] px-3 py-1 text-[11px] font-medium text-white/85 ring-1 ring-white/[0.1] hover:bg-white/[0.13] hover:text-white disabled:opacity-40 transition whitespace-nowrap"
+              >
+                {mcRunning
+                  ? `Monte Carlo ${mcProgress?.completed ?? 0}/50`
+                  : 'Monte Carlo (50)'}
+              </button>
 
-          <button
-            type="button"
-            onClick={runMonteCarloVerification}
-            disabled={mcRunning}
-            className="rounded-full bg-white/[0.07] px-3 py-1 text-[11px] font-medium text-white/85 ring-1 ring-white/[0.1] hover:bg-white/[0.13] hover:text-white disabled:opacity-40 transition whitespace-nowrap"
-          >
-            {mcRunning
-              ? `Monte Carlo ${mcProgress?.completed ?? 0}/50`
-              : 'Monte Carlo (50)'}
-          </button>
-
-          {mcReport && !mcModalOpen ? (
-            <button
-              type="button"
-              onClick={openMcModal}
-              className="rounded-full bg-emerald-500/10 px-2.5 py-1 font-mono text-[11px] text-emerald-300 ring-1 ring-emerald-500/25 hover:bg-emerald-500/20 transition whitespace-nowrap"
-            >
-              Report {mcReport.successRatePct.toFixed(0)}%
-            </button>
-          ) : null}
+              {mcReport && !mcModalOpen ? (
+                <button
+                  type="button"
+                  onClick={openMcModal}
+                  className="rounded-full bg-emerald-500/10 px-2.5 py-1 font-mono text-[11px] text-emerald-300 ring-1 ring-emerald-500/25 hover:bg-emerald-500/20 transition whitespace-nowrap"
+                >
+                  Report {mcReport.successRatePct.toFixed(0)}%
+                </button>
+              ) : null}
+            </>
+          ) : (
+            <span className="hidden md:inline font-mono text-[11px] text-white/45">
+              Earth → Moon Mission Profile
+            </span>
+          )}
         </div>
       </header>
 
-      {demError ? (
+      {demError && missionPhase === 'landing' ? (
         <div className="bg-rose-950/80 border-b border-rose-500/30 px-4 py-1 text-[11px] text-rose-200">
           DEM error: {demError}
         </div>
       ) : null}
 
-      {/* Main Split Workspace: 70% Open 3D Viewport + 30% Tactile Minimal Instrument Column */}
+      {missionPhase === 'launch' ? (
+        <EarthLaunchPhase
+          onProceedToTli={proceedLaunchToTli}
+          onLeoAchieved={markLeoAchieved}
+        />
+      ) : null}
+
+      {missionPhase === 'tli' ? (
+        <TliTransferPhase onProceedToLlo={proceedTliToLlo} />
+      ) : null}
+
+      {missionPhase === 'llo' ? (
+        <LunarOrbitSitePhase onProceedToLanding={proceedLloToLanding} />
+      ) : null}
+
+      {/* Main Split Workspace: Phase 4 TRN Lunar Landing */}
+      {missionPhase === 'landing' ? (
       <main className="flex-1 min-h-0 flex flex-col lg:flex-row">
         <section className="relative flex-1 lg:w-[70%] lg:flex-none min-h-[380px] border-b lg:border-b-0 lg:border-r border-white/[0.06]">
           <LunarScene />
@@ -492,6 +584,16 @@ export function App() {
 
         {/* Right 30%: Tactile Minimal Telemetry Column */}
         <aside className="flex-1 lg:w-[30%] lg:flex-none bg-[#07080b] px-5 py-4 overflow-y-auto flex flex-col gap-5">
+          <div className="flex items-center justify-between text-[11px] pb-1 border-b border-white/[0.06]">
+            <span className="inline-flex items-center gap-1.5 font-medium text-white/85">
+              <span className={`h-1.5 w-1.5 rounded-full ${PHASE_DOT_COLOR[telemetry.phase]}`} />
+              {PHASE_LABELS[telemetry.phase]}
+            </span>
+            <span className="font-mono text-white/50">
+              T+{telemetry.time.toFixed(1)}s · Seed {telemetry.terrainSeed} · 1.28s
+            </span>
+          </div>
+
           <NadirSensorPreview />
 
           <div className="h-px bg-white/[0.07]" />
@@ -641,6 +743,7 @@ export function App() {
           </section>
         </aside>
       </main>
+      ) : null}
 
       <FlightReadinessModal
         open={mcModalOpen}
