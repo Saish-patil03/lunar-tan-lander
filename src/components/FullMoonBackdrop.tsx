@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useThree } from '@react-three/fiber';
+import { ThreeEvent, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
+import {
+  computeMoonQuaternionForSite,
+  uvToLatLon,
+} from '../sim/lunarSites';
 
 export const MOON_GLOBE_RADIUS = 12000;
 export const MOON_GLOBE_CENTER_Y = -12003;
@@ -98,69 +102,18 @@ export function DeepSpaceStarfield() {
 }
 
 /**
- * Modernized Full 3D Moon Globe (`SphereGeometry(R, 96, 64)` with `MeshStandardMaterial`
- * driving 4K lunar color map (`SRGBColorSpace`) + 4K tangent-space normal map in linear space,
- * automatic `1024x512` mobile/low-res fallback, roughness=1.0, metalness=0.0, and full GPU cleanup).
+ * Reusable loader hook for NASA LRO 4K lunar albedo (sRGB) + 4K tangent-space normal map (linear)
+ * with mobile/low-res 1024x512 fallback, max anisotropy, and deterministic GPU cleanup.
  */
-export function FullMoonSphere({
-  isGlobeView = false,
-  onStatusChange,
-}: {
-  isGlobeView?: boolean;
-  onStatusChange?: (status: MoonTextureStatus) => void;
-}) {
-  const { gl, invalidate } = useThree();
+export function useLunarMaps(
+  gl: THREE.WebGLRenderer,
+  invalidate: () => void,
+  onStatusChange?: (status: MoonTextureStatus) => void,
+): { colorMap: THREE.Texture | null; normalMap: THREE.Texture | null } {
   const [maps, setMaps] = useState<{
     colorMap: THREE.Texture | null;
     normalMap: THREE.Texture | null;
   }>({ colorMap: null, normalMap: null });
-
-  // Offset phiStart slightly (-0.14 rad) so pure cratered equatorial highlands sit under +Y landing zone
-  // while iconic nearside Maria face +Z cleanly in Full Moon view
-  const geometry = useMemo(
-    () => new THREE.SphereGeometry(MOON_GLOBE_RADIUS, 128, 128, -0.14),
-    [],
-  );
-  // Subtle normal relief in close orbital/surface views avoids low-angle grazing texel speckles;
-  // full 1.35 relief when viewing the entire Moon globe from space
-  const normalScale = useMemo(
-    () => new THREE.Vector2(isGlobeView ? 1.35 : 0.16, isGlobeView ? 1.35 : 0.16),
-    [isGlobeView],
-  );
-  const matRef = useRef<THREE.MeshStandardMaterial>(null);
-  const maskUniformRef = useRef({ value: isGlobeView ? 0.0 : 292.0 });
-
-  useEffect(() => {
-    maskUniformRef.current.value = isGlobeView ? 0.0 : 292.0;
-    invalidate();
-  }, [isGlobeView, invalidate]);
-
-  const handleBeforeCompile = useMemo(
-    () => (shader: THREE.WebGLProgramParametersWithUniforms) => {
-      shader.uniforms.uMaskRadius = maskUniformRef.current;
-      shader.vertexShader = shader.vertexShader
-        .replace(
-          '#include <common>',
-          '#include <common>\nvarying vec2 vMoonWorldXZ;',
-        )
-        .replace(
-          '#include <project_vertex>',
-          '#include <project_vertex>\nvec4 moonWorldPos = modelMatrix * vec4(transformed, 1.0);\nvMoonWorldXZ = moonWorldPos.xz;',
-        );
-      shader.fragmentShader = shader.fragmentShader
-        .replace(
-          '#include <common>',
-          '#include <common>\nuniform float uMaskRadius;\nvarying vec2 vMoonWorldXZ;',
-        )
-        .replace(
-          '#include <clipping_planes_fragment>',
-          '#include <clipping_planes_fragment>\nif (uMaskRadius > 0.5 && length(vMoonWorldXZ) < uMaskRadius) { discard; }',
-        );
-    },
-    [],
-  );
-
-  useEffect(() => () => geometry.dispose(), [geometry]);
 
   useEffect(() => {
     let cancelled = false;
@@ -221,7 +174,6 @@ export function FullMoonSphere({
           tex.dispose();
           return;
         }
-        // Explicitly preserve linear space for tangent-space normal vectors
         tex.colorSpace = THREE.NoColorSpace;
         tex.wrapS = THREE.RepeatWrapping;
         tex.wrapT = THREE.ClampToEdgeWrapping;
@@ -242,6 +194,82 @@ export function FullMoonSphere({
     };
   }, [gl, invalidate, onStatusChange]);
 
+  return maps;
+}
+
+/**
+ * Modernized Full 3D Moon Globe (`SphereGeometry(R, 128, 128)` with `MeshStandardMaterial`
+ * aligned via quaternion so ANY chosen selenographic (latDeg, lonDeg) sits cleanly under the
+ * Phase 4 landing zone, plus click-to-retarget support in Full Moon orbital view).
+ */
+export function FullMoonSphere({
+  isGlobeView = false,
+  landingSiteLatDeg = -89.5,
+  landingSiteLonDeg = 0,
+  onStatusChange,
+  onPickCoords,
+}: {
+  isGlobeView?: boolean;
+  landingSiteLatDeg?: number;
+  landingSiteLonDeg?: number;
+  onStatusChange?: (status: MoonTextureStatus) => void;
+  onPickCoords?: (latDeg: number, lonDeg: number) => void;
+}) {
+  const { gl, invalidate } = useThree();
+  const maps = useLunarMaps(gl, invalidate, onStatusChange);
+  const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
+
+  const geometry = useMemo(
+    () => new THREE.SphereGeometry(MOON_GLOBE_RADIUS, 128, 128, 0),
+    [],
+  );
+  const normalScale = useMemo(
+    () => new THREE.Vector2(isGlobeView ? 1.35 : 0.14, isGlobeView ? 1.35 : 0.14),
+    [isGlobeView],
+  );
+  const siteQuaternion = useMemo(() => {
+    const [qx, qy, qz, qw] = computeMoonQuaternionForSite(
+      landingSiteLatDeg,
+      landingSiteLonDeg,
+    );
+    return new THREE.Quaternion(qx, qy, qz, qw);
+  }, [landingSiteLatDeg, landingSiteLonDeg]);
+
+  const matRef = useRef<THREE.MeshStandardMaterial>(null);
+  const maskUniformRef = useRef({ value: isGlobeView ? 0.0 : 292.0 });
+
+  useEffect(() => {
+    maskUniformRef.current.value = isGlobeView ? 0.0 : 292.0;
+    invalidate();
+  }, [isGlobeView, landingSiteLatDeg, landingSiteLonDeg, invalidate]);
+
+  const handleBeforeCompile = useMemo(
+    () => (shader: THREE.WebGLProgramParametersWithUniforms) => {
+      shader.uniforms.uMaskRadius = maskUniformRef.current;
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nvarying vec2 vMoonWorldXZ;',
+        )
+        .replace(
+          '#include <project_vertex>',
+          '#include <project_vertex>\nvec4 moonWorldPos = modelMatrix * vec4(transformed, 1.0);\nvMoonWorldXZ = moonWorldPos.xz;',
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nuniform float uMaskRadius;\nvarying vec2 vMoonWorldXZ;',
+        )
+        .replace(
+          '#include <clipping_planes_fragment>',
+          '#include <clipping_planes_fragment>\nif (uMaskRadius > 0.5 && length(vMoonWorldXZ) < uMaskRadius) { discard; }',
+        );
+    },
+    [],
+  );
+
+  useEffect(() => () => geometry.dispose(), [geometry]);
+
   useEffect(() => {
     const mat = matRef.current;
     return () => {
@@ -249,15 +277,33 @@ export function FullMoonSphere({
     };
   }, []);
 
+  const handlePointerDown = (e: ThreeEvent<PointerEvent>) => {
+    if (!isGlobeView || !onPickCoords) return;
+    pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
+  };
+
+  const handlePointerUp = (e: ThreeEvent<PointerEvent>) => {
+    if (!isGlobeView || !onPickCoords || !pointerDownPosRef.current) return;
+    const dist = Math.hypot(
+      e.clientX - pointerDownPosRef.current.x,
+      e.clientY - pointerDownPosRef.current.y,
+    );
+    pointerDownPosRef.current = null;
+    if (dist > 6 || !e.uv) return;
+    e.stopPropagation();
+    const { latDeg, lonDeg } = uvToLatLon(e.uv.x, e.uv.y);
+    onPickCoords(latDeg, lonDeg);
+  };
+
   return (
     <mesh
       position={[0, MOON_GLOBE_CENTER_Y, 0]}
-      // Rotate [-PI/2, 0, -PI/2] so equatorial highlands (u=0.25, v=0.5) sit under the +Y landing zone,
-      // nearside maria (u=0.5, v=0.5) face +Z, and UV poles sit sideways along +-X away from view
-      rotation={[-Math.PI / 2, 0, -Math.PI / 2]}
+      quaternion={siteQuaternion}
       geometry={geometry}
       renderOrder={0}
       receiveShadow
+      onPointerDown={handlePointerDown}
+      onPointerUp={handlePointerUp}
     >
       <meshStandardMaterial
         ref={matRef}

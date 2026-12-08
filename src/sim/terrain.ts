@@ -1,4 +1,21 @@
 import { Vec3, clamp } from './physics';
+import type { LunarBiome } from './lunarSites';
+
+export interface TerrainSiteProfile {
+  biome: LunarBiome;
+  roughnessScale: number;
+  craterCount: number;
+  boulderCount: number;
+  regolithRgb: [number, number, number];
+}
+
+const DEFAULT_SITE_PROFILE: TerrainSiteProfile = {
+  biome: 'polar',
+  roughnessScale: 1.0,
+  craterCount: 68,
+  boulderCount: 210,
+  regolithRgb: [0.27, 0.26, 0.245],
+};
 
 export const TERRAIN_GRID_SIZE = 256;
 export const TERRAIN_WORLD_SIZE = 800; // 800m x 800m ([-400, 400])
@@ -42,6 +59,8 @@ export interface LunarTerrainData extends TerrainQuery {
   boulders: Boulder[];
   craters: CraterSpec[];
   isCustomDem: boolean;
+  biome: LunarBiome;
+  regolithRgb: [number, number, number];
 }
 
 export interface CustomDemOptions {
@@ -247,36 +266,41 @@ function createTerrainAccessors(
 }
 
 /**
- * Generates deterministic Lunar South Pole terrain (256x256 over 800m x 800m)
- * with multi-octave roughness, crater bowls/rims, boulder catalog, a guaranteed
- * hazard trap at (0, 0), and nearby boulder-free flat safe landing zones.
+ * Generates deterministic Lunar terrain (256x256 over 800m x 800m) adapted to the selected
+ * lunar geology profile (Maria smooth basalt, Polar grazing craters, Highlands, or Ejecta).
  */
 export function generateLunarTerrain(
   seed = 20261206,
   gridSize: number = TERRAIN_GRID_SIZE,
+  profile: TerrainSiteProfile = DEFAULT_SITE_PROFILE,
 ): LunarTerrainData {
   const rng = createRng(seed);
   const perm = buildPermTable(seed ^ 0x9e3779b9);
   const cellSize = TERRAIN_WORLD_SIZE / (gridSize - 1);
   const heights = new Float32Array(gridSize * gridSize);
+  const rScale = clamp(profile.roughnessScale, 0.3, 1.6);
 
   // Guaranteed safe flat landing plateaus (slope < 8 deg, boulder-free >= 8 m)
   const safeZones = [
-    { x: 0, z: 45, radius: 15, targetElev: 0.4 },
-    { x: -46, z: -32, radius: 14, targetElev: 1.2 },
+    { x: 0, z: 45, radius: 15, targetElev: 0.4 * rScale },
+    { x: -46, z: -32, radius: 14, targetElev: 1.2 * rScale },
   ];
 
   // Build deterministic crater catalog
   const craters: CraterSpec[] = [];
 
-  // Explicit steep crater near nominal target (0, 0) so slope around (0, 0) exceeds 14 deg
-  craters.push({ x: 7.5, z: -6.0, radius: 13.5, depth: 5.4 });
-  craters.push({ x: -9.0, z: 5.5, radius: 8.5, depth: 3.1 });
+  // Curated hazard craters near nominal (0, 0) scaled softly on flat basalt maria vs steep highlands
+  if (profile.biome === 'maria') {
+    craters.push({ x: 8.5, z: -6.5, radius: 10.5, depth: 3.1 });
+  } else {
+    craters.push({ x: 7.5, z: -6.0, radius: 13.5, depth: 5.4 * Math.min(1.25, rScale) });
+    craters.push({ x: -9.0, z: 5.5, radius: 8.5, depth: 3.1 * Math.min(1.25, rScale) });
+  }
 
-  // Larger background Lunar South Pole craters and medium craters
-  const totalRandomCraters = 68;
+  // Regional background lunar craters scaled by biome density & relief
+  const totalRandomCraters = Math.max(24, Math.round(profile.craterCount));
   for (let i = 0; i < totalRandomCraters; i++) {
-    const isLarge = i < 12;
+    const isLarge = i < Math.round(totalRandomCraters * 0.18);
     const radius = isLarge ? 26 + rng() * 44 : 5.5 + rng() * 16;
     const x = (rng() - 0.5) * (TERRAIN_WORLD_SIZE - 80);
     const z = (rng() - 0.5) * (TERRAIN_WORLD_SIZE - 80);
@@ -294,7 +318,7 @@ export function generateLunarTerrain(
     // Also keep central trap dominated by our curated hazard crater
     if (Math.hypot(x, z) < radius + 16) continue;
 
-    const depth = radius * (0.16 + rng() * 0.11);
+    const depth = radius * (0.14 + rng() * 0.1) * (0.55 + 0.45 * rScale);
     craters.push({ x, z, radius, depth });
   }
 
@@ -305,10 +329,10 @@ export function generateLunarTerrain(
     for (let ix = 0; ix < gridSize; ix++) {
       const x = -TERRAIN_HALF_SIZE + ix * cellSize;
 
-      // Multi-octave South Pole topographic ridges + fine regolith undulation
-      const macro = fbm2D(x * 0.0042 + 11.3, z * 0.0042 - 5.7, perm, 4) * 18.0;
-      const meso = fbm2D(x * 0.019 - 3.1, z * 0.019 + 8.4, perm, 4) * 3.4;
-      const micro = fbm2D(x * 0.075 + 2.7, z * 0.075 - 1.9, perm, 3) * 0.65;
+      // Multi-octave topographic ridges + fine regolith undulation tuned by lunar biome roughness
+      const macro = fbm2D(x * 0.0042 + 11.3, z * 0.0042 - 5.7, perm, 4) * 18.0 * rScale;
+      const meso = fbm2D(x * 0.019 - 3.1, z * 0.019 + 8.4, perm, 4) * 3.4 * rScale;
+      const micro = fbm2D(x * 0.075 + 2.7, z * 0.075 - 1.9, perm, 3) * 0.65 * (0.6 + 0.4 * rScale);
 
       const idx = iz * gridSize + ix;
       microBuf[idx] = micro;
@@ -406,8 +430,8 @@ export function generateLunarTerrain(
     });
   }
 
-  // Scatter field boulders across the 800m x 800m South Pole region
-  const targetBoulders = 210;
+  // Scatter field boulders across the 800m x 800m landing region
+  const targetBoulders = Math.max(45, Math.round(profile.boulderCount));
   let attempts = 0;
   while (boulders.length < targetBoulders && attempts < 1400) {
     attempts++;
@@ -456,6 +480,8 @@ export function generateLunarTerrain(
     boulders,
     craters,
     isCustomDem: false,
+    biome: profile.biome,
+    regolithRgb: profile.regolithRgb,
     ...accessors,
   };
 }
@@ -527,6 +553,8 @@ export function buildTerrainFromGrayscalePixels(
     boulders,
     craters: [],
     isCustomDem: true,
+    biome: 'highlands',
+    regolithRgb: [0.26, 0.25, 0.235],
     ...accessors,
   };
 }

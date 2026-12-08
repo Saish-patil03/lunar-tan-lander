@@ -1,6 +1,7 @@
 import { ChangeEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronRight, Pause, Play, RotateCcw } from 'lucide-react';
 import { CameraViewMode, useSimStore } from './state/simStore';
+import { formatLatLon } from './sim/lunarSites';
 import { DEFAULT_LANDER_PARAMS } from './sim/physics';
 import { LunarScene } from './components/LunarScene';
 import { EarthLaunchPhase } from './components/EarthLaunchPhase';
@@ -66,6 +67,7 @@ export function App() {
   const lightingMode = useSimStore((s) => s.lightingMode);
   const lunarPhaseDeg = useSimStore((s) => s.lunarPhaseDeg);
   const phaseOrbiting = useSimStore((s) => s.phaseOrbiting);
+  const landingSite = useSimStore((s) => s.landingSite);
   const demError = useSimStore((s) => s.demError);
   const faults = useSimStore((s) => s.faults);
   const telemetry = useSimStore((s) => s.telemetry);
@@ -550,7 +552,9 @@ export function App() {
                 onClick={toggleLightingMode}
                 className="rounded-full px-2 py-1 text-[11px] text-white/60 hover:text-white transition whitespace-nowrap"
               >
-                {lightingMode === 'full_moon' ? 'Full Sun' : '12° Sun'}
+                {lightingMode === 'full_moon'
+                  ? 'Full Sun'
+                  : `${Math.round(landingSite.solarElevDeg)}° Sun`}
               </button>
 
               <input
@@ -579,18 +583,32 @@ export function App() {
                 </button>
               ) : null}
             </div>
+
+            <div className="pointer-events-auto hidden md:inline-flex items-center gap-2 rounded-full bg-black/55 px-3 py-1 backdrop-blur-md ring-1 ring-white/[0.09] text-[10.5px]">
+              <span className="font-mono text-white/75">
+                {landingSite.name} · {formatLatLon(landingSite.latDeg, landingSite.lonDeg)}
+              </span>
+              <span className="text-white/25">·</span>
+              <button
+                type="button"
+                onClick={() => switchMissionPhase('llo')}
+                className="text-emerald-300 hover:text-emerald-200 transition whitespace-nowrap"
+              >
+                Pick Moon Site
+              </button>
+            </div>
           </div>
         </section>
 
         {/* Right 30%: Tactile Minimal Telemetry Column */}
         <aside className="flex-1 lg:w-[30%] lg:flex-none bg-[#07080b] px-5 py-4 overflow-y-auto flex flex-col gap-5">
-          <div className="flex items-center justify-between text-[11px] pb-1 border-b border-white/[0.06]">
-            <span className="inline-flex items-center gap-1.5 font-medium text-white/85">
+          <div className="flex items-center justify-between text-[11px] pb-1 border-b border-white/[0.06] gap-2">
+            <span className="inline-flex items-center gap-1.5 font-medium text-white/85 shrink-0">
               <span className={`h-1.5 w-1.5 rounded-full ${PHASE_DOT_COLOR[telemetry.phase]}`} />
               {PHASE_LABELS[telemetry.phase]}
             </span>
-            <span className="font-mono text-white/50">
-              T+{telemetry.time.toFixed(1)}s · Seed {telemetry.terrainSeed} · 1.28s
+            <span className="font-mono text-white/50 truncate">
+              T+{telemetry.time.toFixed(1)}s · {formatLatLon(landingSite.latDeg, landingSite.lonDeg)}
             </span>
           </div>
 

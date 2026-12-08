@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Canvas, ThreeEvent, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import * as THREE from 'three';
@@ -10,6 +10,11 @@ import {
   simTransientRef,
   useSimStore,
 } from '../state/simStore';
+import {
+  loadLunarAlbedoSampler,
+  resolveLunarSiteFromCoords,
+  SampledAlbedoColor,
+} from '../sim/lunarSites';
 import {
   LunarTerrainData,
   TERRAIN_GRID_SIZE,
@@ -72,17 +77,20 @@ function computeSunPosition(elevDeg: number, azDeg: number, dist: number): [numb
   ];
 }
 
-// 12 deg low-angle lunar south pole sunlight vs Full Moon sunlit phase
-const SOUTH_POLE_SUN = computeSunPosition(12, -35, 420);
+// Full Moon high overhead solar illumination
 const FULL_MOON_SUN = computeSunPosition(52, 56, 820);
 
 function LunarTerrainMesh({
   terrain,
   terrainVersion,
+  onPickLocalPoint,
 }: {
   terrain: LunarTerrainData;
   terrainVersion: number;
+  onPickLocalPoint?: (x: number, z: number) => void;
 }) {
+  const downPosRef = useRef<{ x: number; y: number } | null>(null);
+
   const geometry = useMemo(() => {
     const geo = new THREE.PlaneGeometry(
       TERRAIN_WORLD_SIZE,
@@ -97,6 +105,7 @@ function LunarTerrainMesh({
     const colors = new Float32Array(vertexCount * 3);
 
     const elevSpan = Math.max(1, terrain.maxElevation - terrain.minElevation);
+    const [rBase, gBase, bBase] = terrain.regolithRgb;
 
     for (let i = 0; i < vertexCount; i++) {
       const x = posAttr.getX(i);
@@ -109,14 +118,16 @@ function LunarTerrainMesh({
       posAttr.setY(i, blendedY);
 
       const normH = (demH - terrain.minElevation) / elevSpan;
-      // Match LRO moon.jpg highland regolith albedo and color temperature seamlessly
+      // Match selected LRO site regolith albedo (dark basalt Maria vs bright Highlands/Ejecta)
       const grain =
-        Math.sin(x * 0.37 + z * 0.29) * Math.cos(x * 0.19 - z * 0.43) * 0.025;
-      const baseShade = THREE.MathUtils.clamp(0.22 + normH * 0.14 + grain, 0.17, 0.38);
-      const shade = baseShade * (1 - edgeTaper) + 0.3 * edgeTaper;
-      colors[i * 3] = shade * 1.03;
-      colors[i * 3 + 1] = shade * 0.99;
-      colors[i * 3 + 2] = shade * 0.94;
+        Math.sin(x * 0.37 + z * 0.29) * Math.cos(x * 0.19 - z * 0.43) * 0.08;
+      const lumMod = THREE.MathUtils.clamp(0.76 + normH * 0.46 + grain, 0.62, 1.34);
+      const r = THREE.MathUtils.clamp(rBase * lumMod * (1 - edgeTaper) + rBase * 1.05 * edgeTaper, 0.08, 0.65);
+      const g = THREE.MathUtils.clamp(gBase * lumMod * (1 - edgeTaper) + gBase * 1.04 * edgeTaper, 0.08, 0.65);
+      const b = THREE.MathUtils.clamp(bBase * lumMod * (1 - edgeTaper) + bBase * 1.02 * edgeTaper, 0.08, 0.65);
+      colors[i * 3] = r;
+      colors[i * 3 + 1] = g;
+      colors[i * 3 + 2] = b;
     }
 
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
@@ -160,8 +171,30 @@ function LunarTerrainMesh({
   useEffect(() => () => geometry.dispose(), [geometry]);
   useEffect(() => () => radialAlphaMap.dispose(), [radialAlphaMap]);
 
+  const handlePointerDown = (e: ThreeEvent<PointerEvent>) => {
+    downPosRef.current = { x: e.clientX, y: e.clientY };
+  };
+
+  const handlePointerUp = (e: ThreeEvent<PointerEvent>) => {
+    if (!onPickLocalPoint || !downPosRef.current) return;
+    const dist = Math.hypot(
+      e.clientX - downPosRef.current.x,
+      e.clientY - downPosRef.current.y,
+    );
+    downPosRef.current = null;
+    if (dist > 6) return;
+    e.stopPropagation();
+    onPickLocalPoint(e.point.x, e.point.z);
+  };
+
   return (
-    <mesh geometry={geometry} renderOrder={1} receiveShadow>
+    <mesh
+      geometry={geometry}
+      renderOrder={1}
+      receiveShadow
+      onPointerDown={handlePointerDown}
+      onPointerUp={handlePointerUp}
+    >
       <meshStandardMaterial
         vertexColors
         alphaMap={radialAlphaMap}
@@ -233,6 +266,13 @@ function InstancedBoulders({
 
   if (terrain.boulders.length === 0) return null;
 
+  const rockColor =
+    terrain.biome === 'maria'
+      ? '#4b4d52'
+      : terrain.biome === 'ejecta'
+        ? '#7d7970'
+        : '#68645e';
+
   return (
     <instancedMesh
       ref={meshRef}
@@ -241,7 +281,7 @@ function InstancedBoulders({
       castShadow
       receiveShadow
     >
-      <meshStandardMaterial color="#68645e" roughness={1.0} metalness={0.0} />
+      <meshStandardMaterial color={rockColor} roughness={1.0} metalness={0.0} />
     </instancedMesh>
   );
 }
@@ -260,14 +300,45 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
   const ecoMode = useSimStore((s) => s.ecoMode);
   const lunarPhaseDeg = useSimStore((s) => s.lunarPhaseDeg);
   const phaseOrbiting = useSimStore((s) => s.phaseOrbiting);
+  const landingSite = useSimStore((s) => s.landingSite);
+  const selectLandingSite = useSimStore((s) => s.selectLandingSite);
+  const setLocalLandingTarget = useSimStore((s) => s.setLocalLandingTarget);
   const setMoonTextureStatus = useSimStore((s) => s.setMoonTextureStatus);
   const activeTerrain = simTransientRef.current.terrain;
-  const activeSunPos: [number, number, number] =
-    cameraMode === 'globe'
-      ? computeGlobeSunPosition(lunarPhaseDeg)
-      : lightingMode === 'full_moon'
-        ? FULL_MOON_SUN
-        : SOUTH_POLE_SUN;
+  const activeSunPos: [number, number, number] = useMemo(
+    () =>
+      cameraMode === 'globe'
+        ? computeGlobeSunPosition(lunarPhaseDeg)
+        : lightingMode === 'full_moon'
+          ? FULL_MOON_SUN
+          : computeSunPosition(landingSite.solarElevDeg, -35, 420),
+    [cameraMode, lunarPhaseDeg, lightingMode, landingSite.solarElevDeg],
+  );
+
+  const albedoSamplerRef = useRef<
+    ((latDeg: number, lonDeg: number) => SampledAlbedoColor) | null
+  >(null);
+
+  useEffect(() => {
+    let alive = true;
+    loadLunarAlbedoSampler().then((fn) => {
+      if (alive && fn) albedoSamplerRef.current = fn;
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const handlePickGlobeCoords = useCallback(
+    (latDeg: number, lonDeg: number) => {
+      const sample = albedoSamplerRef.current
+        ? albedoSamplerRef.current(latDeg, lonDeg)
+        : null;
+      const site = resolveLunarSiteFromCoords(latDeg, lonDeg, sample);
+      selectLandingSite(site);
+    },
+    [selectLandingSite],
+  );
 
   const controlsRef = useRef<OrbitControlsImpl>(null);
   const sunLightRef = useRef<THREE.DirectionalLight>(null);
@@ -399,7 +470,7 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
         controls.update();
       }
     } else if (cameraMode === 'globe') {
-      camera.position.set(0, MOON_GLOBE_CENTER_Y + 1400, 49000);
+      camera.position.set(0, MOON_GLOBE_CENTER_Y + 13500, 46000);
       if (controls) {
         controls.target.set(0, MOON_GLOBE_CENTER_Y, 0);
         controls.update();
@@ -712,10 +783,13 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
         <CelestialEarthAndSun sunPosition={activeSunPos} />
       </group>
 
-      {/* 4K Textured 3D Moon Globe rendered continuously beneath the seamless DEM patch (visible to nadir CV too) */}
+      {/* 4K Textured 3D Moon Globe rotated so selected (lat, lon) sits directly under the landing zone */}
       <FullMoonSphere
         isGlobeView={cameraMode === 'globe'}
+        landingSiteLatDeg={landingSite.latDeg}
+        landingSiteLonDeg={landingSite.lonDeg}
         onStatusChange={setMoonTextureStatus}
+        onPickCoords={handlePickGlobeCoords}
       />
 
       {/* Subtle ambient fill (~0.085) keeping dark hemisphere visible like MoonDemo max(0.07, dot(...)) */}
@@ -770,7 +844,11 @@ function SceneContent({ cameraMode }: { cameraMode: CameraViewMode }) {
 
       {/* Lunar Surface & Instanced Boulders (hidden visually in Full Moon globe mode, restored for nadir CV) */}
       <group ref={surfaceGroupRef} visible={cameraMode !== 'globe'}>
-        <LunarTerrainMesh terrain={activeTerrain} terrainVersion={terrainVersion} />
+        <LunarTerrainMesh
+          terrain={activeTerrain}
+          terrainVersion={terrainVersion}
+          onPickLocalPoint={setLocalLandingTarget}
+        />
         <InstancedBoulders terrain={activeTerrain} terrainVersion={terrainVersion} />
       </group>
 

@@ -21,11 +21,26 @@ import {
   triggerAbortToOrbit,
 } from '../sim/gnc';
 import {
+  DEFAULT_LUNAR_SITE,
+  LunarLandingSite,
+} from '../sim/lunarSites';
+import {
   LunarTerrainData,
+  TerrainSiteProfile,
   generateLunarTerrain,
   injectBoulderAt,
   loadTerrainFromPngFile,
 } from '../sim/terrain';
+
+function profileFromSite(site: LunarLandingSite): TerrainSiteProfile {
+  return {
+    biome: site.biome,
+    roughnessScale: site.roughnessScale,
+    craterCount: site.craterCount,
+    boulderCount: site.boulderCount,
+    regolithRgb: site.regolithRgb,
+  };
+}
 import { NadirSensorFrame } from '../sim/nadirCamera';
 import { VisionOutput } from '../vision/hazardPipeline';
 import { VisionWorkerClient } from '../vision/visionWorkerClient';
@@ -281,7 +296,9 @@ function createFreshTransient(
 }
 
 export const simTransientRef: { current: SimTransientBuffer } = {
-  current: createFreshTransient(generateLunarTerrain()),
+  current: createFreshTransient(
+    generateLunarTerrain(DEFAULT_LUNAR_SITE.seed, undefined, profileFromSite(DEFAULT_LUNAR_SITE)),
+  ),
 };
 
 let visionClientSingleton: VisionWorkerClient | null = null;
@@ -349,6 +366,7 @@ export interface SimStore {
   lunarPhaseDeg: number;
   phaseOrbiting: boolean;
   moonTextureStatus: 'idle' | 'loading' | 'ready' | 'error';
+  landingSite: LunarLandingSite;
   terrainVersion: number;
   demError: string | null;
   faults: FaultInjectionState;
@@ -373,6 +391,8 @@ export interface SimStore {
   togglePhaseOrbiting: () => void;
   setMoonTextureStatus: (status: 'idle' | 'loading' | 'ready' | 'error') => void;
   resetSimulation: () => void;
+  selectLandingSite: (site: LunarLandingSite) => void;
+  setLocalLandingTarget: (targetX: number, targetZ: number) => void;
   setTerrainSeed: (seed: number) => void;
   randomizeTerrainSeed: () => void;
   resetProceduralTerrain: () => void;
@@ -399,6 +419,7 @@ export const useSimStore = create<SimStore>((set, get) => ({
   lunarPhaseDeg: 22,
   phaseOrbiting: true,
   moonTextureStatus: 'idle',
+  landingSite: DEFAULT_LUNAR_SITE,
   terrainVersion: 0,
   demError: null,
   faults: { ...simTransientRef.current.faults },
@@ -563,9 +584,10 @@ export const useSimStore = create<SimStore>((set, get) => ({
   resetSimulation: () => {
     visionClientSingleton?.reset();
     const prevBuf = simTransientRef.current;
-    // Strip any previously spawned surprise boulders when resetting clean? Keep clean base terrain for current seed
+    const site = get().landingSite;
+    // Strip any previously spawned surprise boulders when resetting clean
     const baseTerrain = prevBuf.faults.surpriseBoulderSpawned
-      ? generateLunarTerrain(prevBuf.terrain.seed)
+      ? generateLunarTerrain(prevBuf.terrain.seed, undefined, profileFromSite(site))
       : prevBuf.terrain;
     const fresh = createFreshTransient(baseTerrain, prevBuf);
     simTransientRef.current = fresh;
@@ -587,10 +609,65 @@ export const useSimStore = create<SimStore>((set, get) => ({
     fresh.invalidateScene?.();
   },
 
+  selectLandingSite: (site) => {
+    visionClientSingleton?.reset();
+    const prevBuf = simTransientRef.current;
+    const terrain = generateLunarTerrain(site.seed, undefined, profileFromSite(site));
+    const fresh = createFreshTransient(terrain, prevBuf);
+    simTransientRef.current = fresh;
+    set((state) => ({
+      running: false,
+      landingSite: site,
+      terrainVersion: state.terrainVersion + 1,
+      demError: null,
+      faults: { ...fresh.faults },
+      telemetry: buildTelemetrySnapshot(
+        fresh.lander,
+        fresh.gnc,
+        fresh.terrain,
+        null,
+        null,
+        fresh.history,
+      ),
+    }));
+    fresh.invalidateScene?.();
+  },
+
+  setLocalLandingTarget: (targetX, targetZ) => {
+    const buf = simTransientRef.current;
+    if (buf.lander.landed) return;
+    const clampedX = Math.max(-340, Math.min(340, targetX));
+    const clampedZ = Math.max(-340, Math.min(340, targetZ));
+    const groundY = buf.terrain.getElevation(clampedX, clampedZ);
+    const chosenTarget = { x: clampedX, z: clampedZ, groundY };
+
+    if (buf.lander.time < 0.05) {
+      buf.gnc = createInitialGncState(
+        chosenTarget,
+        buf.lander.fuel,
+        DEFAULT_LANDER_PARAMS,
+        buf.autonomyEnabled,
+      );
+      buf.gnc.vision = {
+        ...buf.gnc.vision,
+        targetLocked: false,
+        confirmCount: 0,
+      };
+    } else {
+      buf.gnc = retargetLandingZone(buf.gnc, chosenTarget);
+    }
+    buf.forceSensorRefresh = true;
+    set({
+      telemetry: snapshotFromBuf(buf),
+    });
+    buf.invalidateScene?.();
+  },
+
   setTerrainSeed: (seed: number) => {
     visionClientSingleton?.reset();
     const prevBuf = simTransientRef.current;
-    const terrain = generateLunarTerrain(seed >>> 0);
+    const site = get().landingSite;
+    const terrain = generateLunarTerrain(seed >>> 0, undefined, profileFromSite(site));
     const fresh = createFreshTransient(terrain, prevBuf);
     simTransientRef.current = fresh;
     set((state) => ({
@@ -617,26 +694,7 @@ export const useSimStore = create<SimStore>((set, get) => ({
   },
 
   resetProceduralTerrain: () => {
-    visionClientSingleton?.reset();
-    const prevBuf = simTransientRef.current;
-    const terrain = generateLunarTerrain();
-    const fresh = createFreshTransient(terrain, prevBuf);
-    simTransientRef.current = fresh;
-    set((state) => ({
-      running: false,
-      terrainVersion: state.terrainVersion + 1,
-      demError: null,
-      faults: { ...fresh.faults },
-      telemetry: buildTelemetrySnapshot(
-        fresh.lander,
-        fresh.gnc,
-        fresh.terrain,
-        null,
-        null,
-        fresh.history,
-      ),
-    }));
-    fresh.invalidateScene?.();
+    get().setTerrainSeed(get().landingSite.seed);
   },
 
   loadCustomDemFile: async (file) => {
