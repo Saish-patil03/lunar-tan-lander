@@ -162,35 +162,35 @@ export function App() {
 
   return (
     <div className="h-screen w-screen overflow-hidden bg-[#050608] text-white/90 flex flex-col">
-      {/* Ultra-Minimal Top Navigation Bar */}
-      <header className="shrink-0 h-10 border-b border-white/[0.06] bg-[#06070a] px-4 flex items-center justify-between gap-4">
+      {/* Ultra-Minimal Top Bar */}
+      <header className="shrink-0 h-11 border-b border-white/[0.06] bg-[#06070a] px-4 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
           <span className="text-[13px] font-semibold tracking-tight text-white">
             Lunar-TRN
           </span>
           <span className="text-white/20">·</span>
-          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-white/75">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-white/85">
             <span className={`h-1.5 w-1.5 rounded-full ${PHASE_DOT_COLOR[telemetry.phase]}`} />
             {PHASE_LABELS[telemetry.phase]}
           </span>
-          <span className="font-mono text-[11px] text-white/40">
+          <span className="font-mono text-[11px] text-white/55">
             T+{telemetry.time.toFixed(1)}s
           </span>
-          <span className="hidden md:inline font-mono text-[11px] text-white/25">
+          <span className="hidden md:inline font-mono text-[11px] text-white/40">
             Seed {telemetry.terrainSeed}
           </span>
         </div>
 
-        <div className="flex items-center gap-4 shrink-0">
-          <span className="hidden lg:inline font-mono text-[11px] text-white/35">
-            1.28s Earth delay · Autonomous
+        <div className="flex items-center gap-3 shrink-0">
+          <span className="hidden lg:inline font-mono text-[11px] text-white/45">
+            1.28s delay · Autonomous
           </span>
 
           <button
             type="button"
             onClick={runMonteCarloVerification}
             disabled={mcRunning}
-            className="text-[11px] font-medium text-white/70 hover:text-white disabled:opacity-40 transition whitespace-nowrap"
+            className="rounded-full bg-white/[0.07] px-3 py-1 text-[11px] font-medium text-white/85 ring-1 ring-white/[0.1] hover:bg-white/[0.13] hover:text-white disabled:opacity-40 transition whitespace-nowrap"
           >
             {mcRunning
               ? `Monte Carlo ${mcProgress?.completed ?? 0}/50`
@@ -201,7 +201,7 @@ export function App() {
             <button
               type="button"
               onClick={openMcModal}
-              className="font-mono text-[11px] text-emerald-300/90 hover:text-emerald-200 whitespace-nowrap"
+              className="rounded-full bg-emerald-500/10 px-2.5 py-1 font-mono text-[11px] text-emerald-300 ring-1 ring-emerald-500/25 hover:bg-emerald-500/20 transition whitespace-nowrap"
             >
               Report {mcReport.successRatePct.toFixed(0)}%
             </button>
@@ -215,16 +215,15 @@ export function App() {
         </div>
       ) : null}
 
-      {/* Main Split Workspace: 70% Open 3D Viewport + 30% Calm Telemetry Instrument Column */}
+      {/* Main Split Workspace: 70% Open 3D Viewport + 30% Tactile Minimal Instrument Column */}
       <main className="flex-1 min-h-0 flex flex-col lg:flex-row">
-        {/* Left 70%: Clean Unobstructed 3D Viewport */}
         <section className="relative flex-1 lg:w-[70%] lg:flex-none min-h-[380px] border-b lg:border-b-0 lg:border-r border-white/[0.06]">
           <LunarScene />
 
-          {/* Minimal Floating Top Controls */}
+          {/* Floating Camera & Flight Mode Pills */}
           <div className="pointer-events-none absolute top-3.5 left-4 right-4 flex flex-wrap items-start justify-between gap-2">
             <div className="pointer-events-auto flex flex-col items-start gap-2">
-              <div className="inline-flex items-center rounded-full bg-black/55 p-0.5 backdrop-blur-md ring-1 ring-white/[0.08]">
+              <div className="inline-flex items-center rounded-full bg-black/55 p-0.5 backdrop-blur-md ring-1 ring-white/[0.09]">
                 {CAMERA_MODES.map((m) => (
                   <button
                     key={m.id}
@@ -232,8 +231,8 @@ export function App() {
                     onClick={() => setCameraMode(m.id)}
                     className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition whitespace-nowrap ${
                       cameraMode === m.id
-                        ? 'bg-white/[0.14] text-white'
-                        : 'text-white/50 hover:text-white/85'
+                        ? 'bg-white/[0.16] text-white'
+                        : 'text-white/55 hover:text-white/90'
                     }`}
                   >
                     {m.label}
@@ -242,12 +241,12 @@ export function App() {
               </div>
 
               {cameraMode === 'globe' ? (
-                <div className="inline-flex items-center gap-2.5 rounded-full bg-black/55 px-3 py-1 backdrop-blur-md ring-1 ring-white/[0.08] text-[11px]">
+                <div className="inline-flex items-center gap-2.5 rounded-full bg-black/55 px-3 py-1 backdrop-blur-md ring-1 ring-white/[0.09] text-[11px]">
                   <button
                     type="button"
                     onClick={togglePhaseOrbiting}
                     className={`font-medium transition ${
-                      phaseOrbiting ? 'text-amber-300' : 'text-white/55 hover:text-white'
+                      phaseOrbiting ? 'text-amber-300' : 'text-white/60 hover:text-white'
                     }`}
                   >
                     {phaseOrbiting ? 'Orbiting Sun' : 'Hold Phase'}
@@ -262,14 +261,14 @@ export function App() {
                     className="minimal-slider w-20"
                     aria-label="Lunar Phase"
                   />
-                  <span className="font-mono text-white/75 w-7 text-right">
+                  <span className="font-mono text-white/80 w-7 text-right">
                     {Math.round(lunarPhaseDeg)}°
                   </span>
                 </div>
               ) : null}
             </div>
 
-            <div className="pointer-events-auto inline-flex items-center rounded-full bg-black/55 p-0.5 backdrop-blur-md ring-1 ring-white/[0.08]">
+            <div className="pointer-events-auto inline-flex items-center rounded-full bg-black/55 p-0.5 backdrop-blur-md ring-1 ring-white/[0.09]">
               <button
                 type="button"
                 onClick={toggleAutonomy}
@@ -288,8 +287,8 @@ export function App() {
                 disabled={telemetry.landed || telemetry.phase === 'ABORT' || telemetry.controlMode === 'ato'}
                 className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-40 whitespace-nowrap ${
                   telemetry.controlMode === 'manual'
-                    ? 'bg-white/[0.15] text-white'
-                    : 'text-white/55 hover:text-white'
+                    ? 'bg-white/[0.16] text-white'
+                    : 'text-white/60 hover:text-white'
                 }`}
                 title="Toggle Manual Flight Stick override"
               >
@@ -302,10 +301,10 @@ export function App() {
                 disabled={telemetry.landed || telemetry.phase === 'ABORT' || telemetry.controlMode === 'ato' || telemetry.fuel <= 1}
                 className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-40 whitespace-nowrap ${
                   telemetry.controlMode === 'ato'
-                    ? 'bg-rose-500/80 text-white'
+                    ? 'bg-rose-500/85 text-white'
                     : telemetry.atoRecommendedReason
                       ? 'animate-pulse text-rose-300'
-                      : 'text-rose-300/80 hover:text-rose-200'
+                      : 'text-rose-300/90 hover:text-rose-200 hover:bg-rose-500/15'
                 }`}
                 title="Trigger automated Abort-to-Orbit (ATO) ascent escape burn"
               >
@@ -314,7 +313,7 @@ export function App() {
             </div>
           </div>
 
-          {/* Minimal Manual Flight Stick Overlay */}
+          {/* Manual Flight Stick Overlay */}
           {telemetry.controlMode === 'manual' && !telemetry.landed ? (
             <div className="absolute bottom-16 right-4 w-56 rounded-lg bg-black/75 p-3 backdrop-blur-md ring-1 ring-white/[0.12] flex flex-col gap-2.5">
               <div className="flex items-center justify-between text-[11px]">
@@ -322,16 +321,16 @@ export function App() {
                 <button
                   type="button"
                   onClick={toggleControlMode}
-                  className="text-white/55 hover:text-white transition"
+                  className="text-white/60 hover:text-white transition"
                 >
                   Resume Auto
                 </button>
               </div>
 
-              <label className="flex flex-col gap-1 text-[10px] text-white/50">
+              <label className="flex flex-col gap-1 text-[10px] text-white/55">
                 <div className="flex justify-between font-mono">
                   <span>Pitch (W/S)</span>
-                  <span className="text-white/90">{telemetry.manualCommand.pitchDeg.toFixed(0)}°</span>
+                  <span className="text-white/95">{telemetry.manualCommand.pitchDeg.toFixed(0)}°</span>
                 </div>
                 <input
                   type="range"
@@ -344,10 +343,10 @@ export function App() {
                 />
               </label>
 
-              <label className="flex flex-col gap-1 text-[10px] text-white/50">
+              <label className="flex flex-col gap-1 text-[10px] text-white/55">
                 <div className="flex justify-between font-mono">
                   <span>Roll (A/D)</span>
-                  <span className="text-white/90">{telemetry.manualCommand.rollDeg.toFixed(0)}°</span>
+                  <span className="text-white/95">{telemetry.manualCommand.rollDeg.toFixed(0)}°</span>
                 </div>
                 <input
                   type="range"
@@ -360,10 +359,10 @@ export function App() {
                 />
               </label>
 
-              <label className="flex flex-col gap-1 text-[10px] text-white/50">
+              <label className="flex flex-col gap-1 text-[10px] text-white/55">
                 <div className="flex justify-between font-mono">
                   <span>Throttle (Q/E)</span>
-                  <span className="text-white/90">{Math.round(telemetry.manualCommand.throttle * 100)}%</span>
+                  <span className="text-white/95">{Math.round(telemetry.manualCommand.throttle * 100)}%</span>
                 </div>
                 <input
                   type="range"
@@ -376,11 +375,11 @@ export function App() {
                 />
               </label>
 
-              <div className="flex items-center justify-between pt-1 border-t border-white/[0.08] text-[10px]">
+              <div className="flex items-center justify-between pt-1.5 border-t border-white/[0.08] text-[10px]">
                 <button
                   type="button"
                   onClick={() => setManualCommand({ pitchDeg: 0, rollDeg: 0 })}
-                  className="text-white/60 hover:text-white"
+                  className="text-white/65 hover:text-white"
                 >
                   Level (R)
                 </button>
@@ -393,7 +392,7 @@ export function App() {
                         (DEFAULT_LANDER_PARAMS.maxThrust * (faults.thrustLoss20 ? 0.8 : 1.0)),
                     })
                   }
-                  className="text-amber-300/85 hover:text-amber-200"
+                  className="text-amber-300/90 hover:text-amber-200"
                 >
                   Hover Trim
                 </button>
@@ -401,14 +400,14 @@ export function App() {
             </div>
           ) : null}
 
-          {/* Quiet Floating Playback Transport Capsule */}
+          {/* Floating Playback Transport Capsule with Clean Group Separation */}
           <div className="pointer-events-none absolute bottom-4 left-4 right-4 flex items-center justify-between">
-            <div className="pointer-events-auto inline-flex flex-wrap items-center gap-0.5 rounded-full bg-black/60 p-1 backdrop-blur-md ring-1 ring-white/[0.08]">
+            <div className="pointer-events-auto inline-flex flex-wrap items-center gap-0.5 rounded-full bg-black/60 p-1 backdrop-blur-md ring-1 ring-white/[0.09]">
               <button
                 type="button"
                 onClick={toggleRunning}
                 disabled={telemetry.landed}
-                className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-black hover:bg-white/90 disabled:bg-white/15 disabled:text-white/40 transition whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1 text-[11px] font-semibold text-black hover:bg-white/90 disabled:bg-white/15 disabled:text-white/40 transition whitespace-nowrap"
               >
                 {running ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
                 {running ? 'Pause' : telemetry.landed ? 'Landed' : 'Start Descent'}
@@ -417,7 +416,7 @@ export function App() {
               <button
                 type="button"
                 onClick={resetSimulation}
-                className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-white/65 hover:text-white transition whitespace-nowrap"
+                className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-white/70 hover:text-white transition whitespace-nowrap"
                 title="Reset flight"
               >
                 <RotateCcw className="w-3 h-3" />
@@ -427,18 +426,18 @@ export function App() {
               <button
                 type="button"
                 onClick={randomizeTerrainSeed}
-                className="rounded-full px-2.5 py-1 text-[11px] text-white/65 hover:text-white transition whitespace-nowrap"
+                className="rounded-full px-2.5 py-1 text-[11px] text-white/70 hover:text-white transition whitespace-nowrap"
               >
                 New Seed
               </button>
 
-              <span className="h-3 w-px bg-white/10 mx-0.5" />
+              <span className="h-3 w-px bg-white/15 mx-1" />
 
               <button
                 type="button"
                 onClick={toggleSimSpeed}
                 className={`rounded-full px-2 py-1 font-mono text-[11px] transition whitespace-nowrap ${
-                  simSpeed === 2 ? 'bg-white/[0.14] text-white' : 'text-white/55 hover:text-white'
+                  simSpeed === 2 ? 'bg-white/[0.15] text-white' : 'text-white/60 hover:text-white'
                 }`}
               >
                 {simSpeed}x
@@ -447,15 +446,17 @@ export function App() {
               <button
                 type="button"
                 onClick={toggleEcoMode}
-                className="rounded-full px-2 py-1 font-mono text-[11px] text-white/55 hover:text-white transition whitespace-nowrap"
+                className="rounded-full px-2 py-1 font-mono text-[11px] text-white/60 hover:text-white transition whitespace-nowrap"
               >
                 {ecoMode ? '30fps' : '60fps'}
               </button>
 
+              <span className="h-3 w-px bg-white/15 mx-1" />
+
               <button
                 type="button"
                 onClick={toggleLightingMode}
-                className="rounded-full px-2 py-1 text-[11px] text-white/55 hover:text-white transition whitespace-nowrap"
+                className="rounded-full px-2 py-1 text-[11px] text-white/60 hover:text-white transition whitespace-nowrap"
               >
                 {lightingMode === 'full_moon' ? 'Full Sun' : '12° Sun'}
               </button>
@@ -470,7 +471,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="rounded-full px-2 py-1 text-[11px] text-white/55 hover:text-white transition whitespace-nowrap"
+                className="rounded-full px-2 py-1 text-[11px] text-white/60 hover:text-white transition whitespace-nowrap"
                 title="Load custom grayscale DEM PNG"
               >
                 DEM
@@ -489,19 +490,19 @@ export function App() {
           </div>
         </section>
 
-        {/* Right 30%: Clean Editorial Instrument Sidebar (Open Space, Hairline Dividers, Zero Box Soup) */}
+        {/* Right 30%: Tactile Minimal Telemetry Column */}
         <aside className="flex-1 lg:w-[30%] lg:flex-none bg-[#07080b] px-5 py-4 overflow-y-auto flex flex-col gap-5">
           <NadirSensorPreview />
 
-          <div className="h-px bg-white/[0.06]" />
+          <div className="h-px bg-white/[0.07]" />
 
           {/* Guidance Readout */}
           <section className="flex flex-col gap-2.5">
             <div className="flex items-baseline justify-between">
-              <h2 className="text-[11px] font-medium uppercase tracking-[0.08em] text-white/45">
+              <h2 className="text-[11px] font-medium uppercase tracking-[0.09em] text-white/50">
                 Guidance
               </h2>
-              <span className="text-[11px] font-mono text-white/55">
+              <span className="text-[11px] font-mono text-white/65">
                 {telemetry.targetLocked
                   ? HOVER_LABELS[telemetry.terminalHoverStatus]
                   : telemetry.divertTriggered
@@ -530,16 +531,19 @@ export function App() {
                 tone={telemetry.targetBoulderClearanceM >= 8 ? 'neutral' : 'warn'}
               />
               <Readout label="Reach" value={`${Math.round(telemetry.reachabilityRadiusM)} m`} />
-              <div className="flex flex-col gap-0.5">
-                <span className="text-[10px] text-white/40">Auto-ATO</span>
+              <div className="flex flex-col gap-1">
+                <span className="text-[10.5px] text-white/50">Auto-ATO</span>
                 <button
                   type="button"
                   onClick={toggleAutoAto}
-                  className={`text-left font-mono text-[12px] font-medium transition ${
-                    telemetry.autoAtoEnabled ? 'text-white/85' : 'text-white/35'
-                  }`}
+                  role="switch"
+                  aria-checked={telemetry.autoAtoEnabled}
+                  className="inline-flex items-center gap-2 text-left"
                 >
-                  {telemetry.autoAtoEnabled ? 'Enabled' : 'Disabled'}
+                  <TogglePill on={telemetry.autoAtoEnabled} tone="white" />
+                  <span className="font-mono text-[11px] text-white/75">
+                    {telemetry.autoAtoEnabled ? 'On' : 'Off'}
+                  </span>
                 </button>
               </div>
             </div>
@@ -577,47 +581,58 @@ export function App() {
             ) : null}
           </section>
 
-          <div className="h-px bg-white/[0.06]" />
+          <div className="h-px bg-white/[0.07]" />
 
           <TelemetrySparklines telemetry={telemetry} />
 
-          <div className="h-px bg-white/[0.06]" />
+          <div className="h-px bg-white/[0.07]" />
 
-          {/* Minimal Borderless Fault Switches */}
-          <section className="flex flex-col gap-2.5">
+          {/* Tactile Hardware Switches for Fault Injection */}
+          <section className="flex flex-col gap-3">
             <div className="flex items-baseline justify-between">
-              <h2 className="text-[11px] font-medium uppercase tracking-[0.08em] text-white/45">
+              <h2 className="text-[11px] font-medium uppercase tracking-[0.09em] text-white/50">
                 Fault Injection
               </h2>
-              <span className="font-mono text-[10px] text-white/35">
+              <span className="font-mono text-[10.5px] text-white/45">
                 {activeFaultCount > 0 ? `${activeFaultCount} active` : 'Nominal'}
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-x-4 gap-y-2">
-              <FaultRow
-                label="Surprise Boulder"
-                active={faults.surpriseBoulderSpawned}
-                disabled={telemetry.landed}
-                spanTwo
+            <div className="flex items-center justify-between">
+              <span className="text-[11.5px] text-white/75">
+                Surprise Boulder at Target
+              </span>
+              <button
+                type="button"
                 onClick={spawnSurpriseBoulderAtTarget}
-              />
-              <FaultRow
+                disabled={telemetry.landed}
+                className={`rounded-full px-2.5 py-0.5 font-mono text-[10.5px] ring-1 transition disabled:opacity-35 ${
+                  faults.surpriseBoulderSpawned
+                    ? 'bg-amber-400/15 text-amber-300 ring-amber-400/40'
+                    : 'bg-white/[0.05] text-white/75 ring-white/[0.12] hover:bg-white/[0.12] hover:text-white'
+                }`}
+              >
+                {faults.surpriseBoulderSpawned ? 'Active' : 'Inject'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-x-4 gap-y-2.5">
+              <FaultSwitch
                 label="Thrust Loss 20%"
                 active={faults.thrustLoss20}
                 onClick={toggleThrustLoss20}
               />
-              <FaultRow
+              <FaultSwitch
                 label="Noise 4.5×"
                 active={faults.highSensorNoise}
                 onClick={toggleHighSensorNoise}
               />
-              <FaultRow
+              <FaultSwitch
                 label="Plume Dust <30m"
                 active={faults.plumeDustOcclusion}
                 onClick={togglePlumeDustOcclusion}
               />
-              <FaultRow
+              <FaultSwitch
                 label="IMU Bias Drift"
                 active={faults.imuDrift}
                 onClick={toggleImuDrift}
@@ -649,10 +664,10 @@ function Readout({
 }) {
   return (
     <div className="flex flex-col gap-0.5">
-      <span className="text-[10px] text-white/40">{label}</span>
+      <span className="text-[10.5px] text-white/50">{label}</span>
       <span
-        className={`font-mono text-[12px] font-medium ${
-          tone === 'warn' ? 'text-rose-300' : 'text-white/90'
+        className={`font-mono text-[13px] font-medium ${
+          tone === 'warn' ? 'text-rose-300' : 'text-white/95'
         }`}
       >
         {value}
@@ -661,34 +676,46 @@ function Readout({
   );
 }
 
-function FaultRow({
+function TogglePill({ on, tone = 'amber' }: { on: boolean; tone?: 'amber' | 'white' }) {
+  const track = on
+    ? tone === 'amber'
+      ? 'bg-amber-400/35 ring-amber-400/60'
+      : 'bg-white/30 ring-white/50'
+    : 'bg-white/[0.08] ring-white/[0.12]';
+  const thumb = on
+    ? tone === 'amber'
+      ? 'translate-x-3 bg-amber-300'
+      : 'translate-x-3 bg-white'
+    : 'translate-x-0.5 bg-white/45';
+
+  return (
+    <span className={`inline-flex h-3.5 w-6 items-center rounded-full ring-1 transition ${track}`}>
+      <span className={`h-2.5 w-2.5 rounded-full transition-transform ${thumb}`} />
+    </span>
+  );
+}
+
+function FaultSwitch({
   label,
   active,
-  disabled,
-  spanTwo,
   onClick,
 }: {
   label: string;
   active: boolean;
-  disabled?: boolean;
-  spanTwo?: boolean;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      disabled={disabled}
-      className={`flex items-center justify-between py-1 text-left text-[11px] transition disabled:opacity-35 ${
-        spanTwo ? 'col-span-2' : ''
-      } ${active ? 'text-amber-300 font-medium' : 'text-white/55 hover:text-white'}`}
+      role="switch"
+      aria-checked={active}
+      className={`flex items-center justify-between gap-2 py-0.5 text-left text-[11px] transition ${
+        active ? 'text-amber-300 font-medium' : 'text-white/65 hover:text-white'
+      }`}
     >
-      <span>{label}</span>
-      <span
-        className={`h-1.5 w-1.5 rounded-full transition ${
-          active ? 'bg-amber-400' : 'bg-white/20'
-        }`}
-      />
+      <span className="truncate">{label}</span>
+      <TogglePill on={active} tone="amber" />
     </button>
   );
 }

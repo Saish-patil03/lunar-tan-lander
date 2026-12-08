@@ -48,8 +48,8 @@ export function NadirSensorPreview() {
       }
       rawCtx.putImageData(rawImageData, 0, 0);
 
-      // Clean minimal boresight crosshair
-      rawCtx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+      // Clean optical boresight crosshair
+      rawCtx.strokeStyle = 'rgba(255, 255, 255, 0.58)';
       rawCtx.lineWidth = 1;
       rawCtx.beginPath();
       rawCtx.arc(64, 64, 12, 0, Math.PI * 2);
@@ -63,7 +63,7 @@ export function NadirSensorPreview() {
       rawCtx.lineTo(64, 64 + 19);
       rawCtx.stroke();
 
-      lastAltText = `${frame.centerRangeM.toFixed(0)}m`;
+      lastAltText = `${frame.centerRangeM.toFixed(0)} m`;
       syncMetaLabel();
     };
 
@@ -83,7 +83,7 @@ export function NadirSensorPreview() {
           ? '#fb7185'
           : env.availDivertDv < 45
             ? '#f59e0b'
-            : 'rgba(255, 255, 255, 0.85)';
+            : 'rgba(255, 255, 255, 0.88)';
         costmapCtx.lineWidth = 1.25;
         costmapCtx.setLineDash([3, 2]);
         costmapCtx.beginPath();
@@ -171,19 +171,19 @@ export function NadirSensorPreview() {
   }, []);
 
   return (
-    <section className="flex flex-col gap-2">
+    <section className="flex flex-col gap-2.5">
       <div className="flex items-baseline justify-between">
-        <h2 className="text-[11px] font-medium uppercase tracking-[0.08em] text-white/45">
+        <h2 className="text-[11px] font-medium uppercase tracking-[0.09em] text-white/50">
           Nadir Vision
         </h2>
-        <span ref={metaLabelRef} className="text-[11px] font-mono text-white/55">
+        <span ref={metaLabelRef} className="text-[11px] font-mono text-white/65">
           --
         </span>
       </div>
 
       <div className="grid grid-cols-2 gap-3">
         <div className="flex flex-col gap-1.5">
-          <div className="relative aspect-square w-full overflow-hidden rounded bg-black ring-1 ring-white/[0.08]">
+          <div className="relative aspect-square w-full overflow-hidden rounded-md bg-black ring-1 ring-white/[0.09]">
             <canvas
               ref={rawCanvasRef}
               width={NADIR_RES}
@@ -198,11 +198,14 @@ export function NadirSensorPreview() {
               Dust Occluded
             </span>
           </div>
-          <span className="text-[10px] text-white/40">Grayscale · 60° FOV</span>
+          <div className="flex items-center justify-between text-[10px] text-white/50">
+            <span>Optical 128²</span>
+            <span className="font-mono text-white/35">60°</span>
+          </div>
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <div className="relative aspect-square w-full overflow-hidden rounded bg-black ring-1 ring-white/[0.08]">
+          <div className="relative aspect-square w-full overflow-hidden rounded-md bg-black ring-1 ring-white/[0.09]">
             <canvas
               ref={costmapCanvasRef}
               width={NADIR_RES}
@@ -210,7 +213,14 @@ export function NadirSensorPreview() {
               className="h-full w-full object-contain"
             />
           </div>
-          <span className="text-[10px] text-white/40">Costmap · Reachability</span>
+          <div className="flex items-center justify-between text-[10px] text-white/50">
+            <span>Costmap</span>
+            <span className="inline-flex items-center gap-1.5 text-[9.5px] text-white/45">
+              <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-400/90" />
+              <span className="inline-block h-1.5 w-1.5 rounded-full bg-amber-400/90" />
+              <span className="inline-block h-1.5 w-1.5 rounded-full bg-rose-500/90" />
+            </span>
+          </div>
         </div>
       </div>
     </section>
